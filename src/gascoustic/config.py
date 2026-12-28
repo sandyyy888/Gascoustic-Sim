@@ -173,7 +173,9 @@ def add_valve(net, s: Spec):
     """An opening: fixed, following a live control, or a pressure-driven reed."""
     if s.has("reed"):
         r = s.sub("reed")
-        k = net.valve("reed", 0.0, frequency=r.positive("frequency", "frequency"), damping=r.get("damping", "number", 0.3, 0),
+        tension = net.control(str(r.raw("tension_control")), r.get("tension", "number", 1.0, 0.05, 20), 0.2, 6, "Lip tension") if r.has("tension_control") else -1
+        r.used.update(("tension", "tension_control"))
+        k = net.valve("reed", 0.0, control=tension, frequency=r.positive("frequency", "frequency"), damping=r.get("damping", "number", 0.3, 0),
                       gain=r.get("lift_per_pascal", "number", None), rest=r.get("rest", "length", 0.0),
                       xmax=r.length("max_lift", 5e-3), width=r.length("width", 0.012))
         r.done()
@@ -208,6 +210,14 @@ def add_network(net: Network, s: Spec, top=False):
             kw["Tw"] = n.positive("wall_temperature", "temperature", net.T)
         elif n.has("volume"):
             kw["V"] = n.positive("volume", "volume")
+        if n.has("blow"):  # a reservoir whose overpressure follows a control: a player's mouth, a fan
+            b = n.sub("blow")
+            kw["blow"] = (net.control(str(b.raw("control", "blow")), b.get("initial", "number", 1.0, 0, 10), 0, 3, "Blowing pressure"),
+                          b.positive("pressure", "pressure"), kw["p"])
+            kw["p"] += b.get("initial", "number", 1.0, 0, 10) * kw["blow"][1]
+            b.done()
+            if kind != "atmosphere":
+                raise ConfigError(f"nodes.{id}: only an atmosphere node can have a blow control")
         pos = n.raw("position")
         if pos:
             kw["pos"] = [parse(x, "length", f"nodes.{id}.position") for x in pos]
@@ -281,7 +291,10 @@ def add_network(net: Network, s: Spec, top=False):
             kw = dict(window=j.length("window"), channel=j.length("height"), offset=j.get("offset", "length", 0.0),
                       convection=j.positive("convection", "number", 0.4), full_pressure=full,
                       turbulence=j.get("turbulence", "number", 0.02, 0),
-                      control=net.control(str(j.raw("control", "blow")), j.get("initial", "number", 1.0, 0, 2), 0, 1.6, "Blowing pressure"))
+                      control=net.control(str(j.raw("control", "blow")), j.get("initial", "number", 1.0, 0, 10), 0, 6, "Blowing pressure"))
+            lip = net.control(str(j.raw("lip_control", "lip")), j.get("lip", "number", 1.0, 0.2, 2), 0.3, 1.5, "Lip distance")
+            if lip != kw["control"] + 1:
+                raise ConfigError(f"holes.{id}.jet: every jet needs its own 'control' and 'lip_control' names")
             j.done()
         net.neck(id, a, b, area, length=h.get("length", "length", 0.0, 0), cd=h.positive("cd", "number", 0.61 if kind == "jet" else 0.7),
                  valve=valve, radiation=rad, kind=kind, end_correction=h.get("end_correction", "number", 0.6, 0),

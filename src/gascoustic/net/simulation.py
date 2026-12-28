@@ -48,6 +48,7 @@ class Simulation:
                 self.controls.setdefault(name, getattr(L, "U_" + name.upper()))
         self._walls = [p for p in network.pipes if p.wall_auto is not None]
         self._wall_state = {p.id: None for p in self._walls}
+        self._blown = [(i, *d["blow"]) for i, d in enumerate(network.nodes.values()) if d.get("blow")]
         self._mixture = [i for i, d in enumerate(network.nodes.values()) if d.get("mixture")]
         self.total_steps = 0
         comps = network.fluid.components  # gases that are identical to the first need no transport
@@ -92,9 +93,12 @@ class Simulation:
         probes = np.zeros((len(self.probe_ids), n, L.PROBE_CH))
         src = np.zeros((len(self.sources), n, L.SRC_CH))
         crank = np.zeros((n, 3))
-        block = 960  # keep wall temperatures and error checks up to date
+        block = 48 if self._blown else 960  # keep reservoirs and wall temperatures up to date
         for a in range(0, n, block):
             b = min(a + block, n)
+            for i, slot, full, p_rest in self._blown:
+                nf = self.model.nodes_f
+                nf[i, L.NF_P] = p_rest + max(self.model.ctrl_f[slot], 0.0) * full
             for i in self._mixture:  # carburetted intake: the drawn-in air carries fuel vapour
                 m = self.model
                 on = m.ctrl[L.U_FUEL] > 0.5

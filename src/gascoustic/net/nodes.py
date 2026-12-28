@@ -227,10 +227,15 @@ def openings(m, dt):
             vf[k, VF_NOW] = vf[k, VF_MIN] + vf[k, VF_AREA] * tab_lookup(m.tabs, vi[k, VI_TAB], u)
         else:  # reed, lip or petal: one mass-spring-damper pushed by the pressure difference
             om = vf[k, VF_OMEGA]
+            stiff = 1.0
+            if vi[k, VI_CTRL] >= 0:  # lip tension: raises the resonance and the stiffness together
+                q = max(m.ctrl_f[vi[k, VI_CTRL]], 0.05)
+                om *= q
+                stiff = q * q
             x, v = vf[k, VF_X], vf[k, VF_XDOT]
             nsub = max(1, int(om * dt * 4.0) + 1)
             h = dt / nsub
-            tgt = vf[k, VF_REST] + vf[k, VF_GAIN] * vf[k, VF_DP]
+            tgt = vf[k, VF_REST] + vf[k, VF_GAIN] / stiff * vf[k, VF_DP]
             for _ in range(nsub):
                 v += h * (om * om * (tgt - x) - 2.0 * vf[k, VF_DAMP] * om * v)
                 x += h * v
@@ -689,6 +694,7 @@ def jets(m, dt, frame, ns):
         if ki[k, K_KIND] != NK_JET:
             continue
         Wd, h, y0, b, vc = kf[k, KF_P1], kf[k, KF_P2], kf[k, KF_P3], 0.4 * kf[k, KF_P2], kf[k, KF_P4]
+        Wd *= max(m.ctrl_f[ki[k, K_CTRL] + 1], 0.2)  # lips closer to (or further from) the edge
         a = ki[k, K_A]
         rho = m.nodes_f[a, NF_P] / (m.nodes_f[a, NF_R] * m.nodes_f[a, NF_T])
         blow = max(m.ctrl_f[ki[k, K_CTRL]] * kf[k, KF_P5], 0.0)
@@ -699,11 +705,18 @@ def jets(m, dt, frame, ns):
             kf[k, KF_DP] = 0.0
             kf[k, KF_S1] = 0.0
             continue
-        tau = Wd / (vc * Uj) / dt
+        # The jet spreads on its way, so waves shorter than about its own width stop growing: a
+        # two-pole roll-off at 0.35 Uj/W. Its delay is taken out of the convection time.
+        wc = 2.0 * pi * 0.35 * Uj / Wd
+        tau = (Wd / (vc * Uj) - 2.0 / wc) / dt
         tau = min(max(tau, 1.0), L - 2.0)
         i = max(min(int(tau), L - 2), 1)
         f = tau - i
         vd = hist[k, (frame - i) % L] * (1.0 - f) + hist[k, (frame - i - 1) % L] * f
+        q = 1.0 - exp(-wc * dt)
+        kf[k, KF_P7] += q * (vd - kf[k, KF_P7])
+        kf[k, KF_P8] += q * (kf[k, KF_P7] - kf[k, KF_P8])
+        vd = kf[k, KF_P8]
         # breath turbulence: low-pass noise on the jet position
         kf[k, KF_S3] += (2.0 * np.random.random() - 1.0 - kf[k, KF_S3]) * min(1.0, dt * 6.0 * Uj / Wd)
         eta = h / Uj * vd * exp(0.3 * Wd / h) + kf[k, KF_P6] * h * kf[k, KF_S3]

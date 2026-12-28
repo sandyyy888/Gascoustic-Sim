@@ -1,0 +1,39 @@
+name: Clarinet (reed on a cylindrical bore)
+description: >
+  A cane reed is a spring flap that the player's breath pushes shut. On a cylinder closed at one end
+  only odd harmonics are strong, the hollow clarinet sound. Raise the blowing pressure slowly: silence,
+  then the note starts by itself, then the reed gets blown shut and it stops.
+gas: air
+ambient: {temperature: 25 degC}
+nodes:
+  mouth: {type: atmosphere, blow: {control: blow, pressure: 5 kPa, initial: 0.62}}
+  tip: junction
+  a: junction
+  b: junction
+  c: junction
+pipes:
+  - {id: upper, from: tip, to: a, length: 262 mm, diameter: 15 mm}
+  - {id: middle1, from: a, to: b, length: 38 mm, diameter: 15 mm}
+  - {id: middle2, from: b, to: c, length: 40 mm, diameter: 15 mm}
+  - {id: lower, from: c, to: open, length: 170 mm, diameter: [15 mm, 15 mm, 15 mm, 22 mm]}
+holes:
+  - id: reed
+    from: mouth
+    to: tip
+    area: 12 mm2
+    length: 2 mm
+    cd: 0.9
+    reed: {frequency: 2400 Hz, damping: 0.25, rest: 0.75 mm, lift_per_pascal: -1.25e-7, width: 13 mm, max_lift: 1.2 mm}
+  - {id: tone1, from: a, to: open, diameter: 8 mm, length: 6 mm, control: tone1, initial: 0}
+  - {id: tone2, from: b, to: open, diameter: 8 mm, length: 6 mm, control: tone2, initial: 0}
+  - {id: tone3, from: c, to: open, diameter: 8 mm, length: 6 mm, control: tone3, initial: 0}
+notes:
+  Low:  {tone1: 0, tone2: 0, tone3: 0}
+  Hole 3: {tone1: 0, tone2: 0, tone3: 1}
+  Hole 2: {tone1: 0, tone2: 1, tone3: 1}
+  Hole 1: {tone1: 1, tone2: 1, tone3: 1}
+probes:
+  - {id: mouthpiece, node: tip, quantity: sound, label: Mouthpiece pressure}
+  - {id: bell, pipe: lower, x: 95%, quantity: velocity, label: Air velocity at the bell}
+microphones:
+  - {id: listener, distance: 1 m, angle: 30 deg, label: 1 m from the bell}

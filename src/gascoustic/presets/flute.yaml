@@ -1,0 +1,59 @@
+name: Flute in D (six holes)
+description: >
+  A keyless transverse flute. The breath makes a thin air jet across the mouth hole; the sound in
+  the bore bends the jet, and the jet drives the sound. Click the notes, change the blowing
+  pressure (blow harder for the upper octave), or put helium in it. Hole positions were computed
+  with tools/design_flute.py.
+gas: air
+ambient: {temperature: 20 degC}
+nodes:
+  emb: junction
+  n6: junction
+  n5: junction
+  n4: junction
+  n3: junction
+  n2: junction
+  n1: junction
+pipes:
+  - {id: stub, from: closed, to: emb, length: 17.0 mm, diameter: 19 mm}
+  - {id: bore6, from: emb, to: n6, length: 226.62 mm, diameter: 19 mm}
+  - {id: bore5, from: n6, to: n5, length: 38.69 mm, diameter: 19 mm}
+  - {id: bore4, from: n5, to: n4, length: 33.89 mm, diameter: 19 mm}
+  - {id: bore3, from: n4, to: n3, length: 59.20 mm, diameter: 19 mm}
+  - {id: bore2, from: n3, to: n2, length: 19.84 mm, diameter: 19 mm}
+  - {id: bore1, from: n2, to: n1, length: 47.19 mm, diameter: 19 mm}
+  - {id: foot, from: n1, to: open, length: 99.37 mm, diameter: 19 mm}
+holes:
+  - id: mouth_hole
+    from: emb
+    to: open
+    area: 60 mm2
+    length: 5 mm
+    jet: {control: blow, pressure: 500 Pa, window: 7.5 mm, height: 1.0 mm, offset: 0.1 mm, turbulence: 0.02}
+  - {id: hole1, from: n1, to: flanged, diameter: 7 mm, length: 4.2 mm, control: hole1, initial: 0}
+  - {id: hole2, from: n2, to: flanged, diameter: 8.5 mm, length: 4.2 mm, control: hole2, initial: 0}
+  - {id: hole3, from: n3, to: flanged, diameter: 8 mm, length: 4.2 mm, control: hole3, initial: 0}
+  - {id: hole4, from: n4, to: flanged, diameter: 7 mm, length: 4.2 mm, control: hole4, initial: 0}
+  - {id: hole5, from: n5, to: flanged, diameter: 8.5 mm, length: 4.2 mm, control: hole5, initial: 0}
+  - {id: hole6, from: n6, to: flanged, diameter: 8 mm, length: 4.2 mm, control: hole6, initial: 0}
+notes:   # hole1 is nearest the foot; 1 = open
+  "D4": {hole1: 0, hole2: 0, hole3: 0, hole4: 0, hole5: 0, hole6: 0, blow: 0.649, lip: 1.00}
+  "E4": {hole1: 1, hole2: 0, hole3: 0, hole4: 0, hole5: 0, hole6: 0, blow: 0.728, lip: 1.00}
+  "F#4": {hole1: 1, hole2: 1, hole3: 0, hole4: 0, hole5: 0, hole6: 0, blow: 0.917, lip: 1.00}
+  "G4": {hole1: 1, hole2: 1, hole3: 1, hole4: 0, hole5: 0, hole6: 0, blow: 1.089, lip: 1.00}
+  "A4": {hole1: 1, hole2: 1, hole3: 1, hole4: 1, hole5: 0, hole6: 0, blow: 1.295, lip: 1.00}
+  "B4": {hole1: 1, hole2: 1, hole3: 1, hole4: 1, hole5: 1, hole6: 0, blow: 1.727, lip: 1.00}
+  "C#5": {hole1: 1, hole2: 1, hole3: 1, hole4: 1, hole5: 1, hole6: 1, blow: 2.174, lip: 1.00}
+  "D5": {hole1: 0, hole2: 0, hole3: 0, hole4: 0, hole5: 0, hole6: 1, blow: 0.741, lip: 0.70}
+  "E5": {hole1: 1, hole2: 0, hole3: 0, hole4: 0, hole5: 0, hole6: 0, blow: 2.055, lip: 0.60}
+  "F#5": {hole1: 1, hole2: 1, hole3: 0, hole4: 0, hole5: 0, hole6: 0, blow: 2.987, lip: 0.60}
+  "G5": {hole1: 1, hole2: 1, hole3: 1, hole4: 0, hole5: 0, hole6: 0, blow: 2.515, lip: 0.60}
+  "A5": {hole1: 1, hole2: 1, hole3: 1, hole4: 1, hole5: 0, hole6: 0, blow: 3.762, lip: 0.50}
+  "B5": {hole1: 1, hole2: 1, hole3: 1, hole4: 1, hole5: 1, hole6: 0, blow: 4.284, lip: 0.50}
+score: [[D4, 0.5], [E4, 0.5], ["F#4", 0.5], [G4, 0.5], [A4, 0.5], [B4, 0.5], ["C#5", 0.5], [D5, 0.9]]
+probes:
+  - {id: mouth, pipe: stub, x: 10 mm, quantity: sound, label: Bore pressure at the mouth hole}
+  - {id: middle, pipe: bore1, x: 50%, quantity: velocity, label: Air velocity in the bore}
+microphones:
+  - {id: listener, distance: 1 m, angle: 60 deg, label: 1 m away}
+simulation: {rate: 48 kHz}
