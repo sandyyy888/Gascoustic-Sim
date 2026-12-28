@@ -1,4 +1,4 @@
-"""Compiled kernels, part 3: combustion chambers and the crankshaft.
+"""Compiled kernels, part 3: combustion chambers, their turbulence and flame.
 
 A chamber is an open thermodynamic system: dU = -p dV + sum(m h) - heat to the walls. Burning
 moves mass from "fuel + air" to "burned"; because energies include formation enthalpy the pressure
@@ -14,17 +14,25 @@ from .flow import gas
 from .layout import *  # noqa: F401,F403
 
 DEG = pi / 180.0
+KERNEL = 1.0e-3  # radius of the flame kernel left by the spark, m
+
+
+@nb.njit(**INLINE)
+def crank_slider(r, L, off, ang):
+    """Distance of the piston from its top position."""
+    a = ang * DEG
+    s = r * sin(a) - off
+    return r + L - r * cos(a) - sqrt(L * L - s * s)
 
 
 @nb.njit(**INLINE)
 def chamber_volume(cf, c, kind, ang):
     """Volume at a chamber angle (degrees)."""
     if kind == C_PISTON:
-        r, L, off = cf[c, CF_R], cf[c, CF_L], cf[c, CF_OFF]
-        a = ang * DEG
-        s = r * sin(a) - off
-        x = r + L - r * cos(a) - sqrt(L * L - s * s)
-        return cf[c, CF_VC] + cf[c, CF_AP] * x
+        return cf[c, CF_VC] + cf[c, CF_AP] * crank_slider(cf[c, CF_R], cf[c, CF_L], cf[c, CF_OFF], ang)
+    if kind == C_OPPOSED:
+        return (cf[c, CF_VC] + cf[c, CF_AP] * crank_slider(cf[c, CF_R], cf[c, CF_L], 0.0, ang)
+                + cf[c, CF_AP2] * crank_slider(cf[c, CF_R2], cf[c, CF_L2], 0.0, cf[c, CF_TH2]))
     # rotary: the chamber volume is exactly sinusoidal in 2/3 of the eccentric-shaft angle
     return cf[c, CF_VC] + 0.5 * cf[c, CF_VDISP] * (1.0 - cos(ang * DEG * (2.0 / 3.0)))
 
@@ -88,12 +96,18 @@ def laminar_speed(T, p, phi, resid):
 
 @nb.njit(**FAST)
 def heat_coefficient(m, c, n):
-    """Woschni (1967) in-cylinder heat transfer coefficient."""
-    cf, nf = m.cyl_f, m.nodes_f
-    sp = max(abs(m.crank[X_OMEGA]) * m.crank[X_STROKE] / pi, 0.1)
+    """Woschni (1967) in-cylinder heat transfer coefficient; pressure ringing during knock tears
+    at the boundary layer and raises it."""
+    cf, nf, x = m.cyl_f, m.nodes_f, m.crank
+    r = m.cyl_i[c, CI_ROT]
+    if r >= 0:
+        cf[c, CF_SPM] = max(abs(x[r, X_OMEGA] * cf[c, CF_RATIO]) * 2.0 * cf[c, CF_R] / pi, 0.1)
+    sp = cf[c, CF_SPM]
     a = cf[c, CF_ANG]
     if m.cyl_i[c, CI_KIND] == C_ROTARY:
-        sp *= 1.5
+        sp *= 3.0
+    elif m.cyl_i[c, CI_KIND] == C_OPPOSED:
+        sp *= 2.0
     closed = a < cf[c, CF_EVO] or a > cf[c, CF_IVC]
     w = (2.28 if closed else 6.18) * sp
     if m.cyl_i[c, CI_FIRED] and closed and cf[c, CF_PIVC] > 0.0:
@@ -101,24 +115,79 @@ def heat_coefficient(m, c, n):
         w += (3.24e-3 * cf[c, CF_VDISP] * cf[c, CF_TIVC] / (cf[c, CF_PIVC] * cf[c, CF_VIVC])
               * max(nf[n, NF_P] - pm, 0.0))
     p, T = nf[n, NF_P] * 1e-3, nf[n, NF_T]
-    cf[c, CF_HCOEF] = cf[c, CF_HMULT] * 3.26 * exp(-0.2 * log(cf[c, CF_BORE]) + 0.8 * log(p)
-                                                    - 0.55 * log(T) + 0.8 * log(w))
+    ring = 1.0
+    if cf[c, CF_POSC] != 0.0 or cf[c, CF_VOSC] != 0.0:
+        ring += min(sqrt(cf[c, CF_POSC] ** 2 + (cf[c, CF_VOSC] / 4e4) ** 2) / 4e5, 2.5)
+    cf[c, CF_HCOEF] = ring * cf[c, CF_HMULT] * 3.26 * exp(-0.2 * log(cf[c, CF_BORE]) + 0.8 * log(p)
+                                                           - 0.55 * log(T) + 0.8 * log(w))
+
+
+@nb.njit(**FAST)
+def stir(m, c, n, dt, V0, V1):
+    """Turbulence in the chamber: the K-k model (Borgnakke; Poulos & Heywood 1983).
+
+    Jets through the valves bring kinetic energy. Most of it is mean motion that decays into
+    turbulence; a share `tumble` rolls as one large vortex that keeps its energy while the chamber
+    is tall and breaks up when the piston flattens it, just when the flame needs it.
+    """
+    cf, nf, ni = m.cyl_f, m.nodes_f, m.nodes_i
+    ma = nf[n, NF_M]
+    e_in, m_in = 0.0, 0.0
+    for e in range(ni[n, NI_P0], ni[n, NI_P0] + ni[n, NI_NP]):
+        md = m.ports_f[e, PF_MDOT]
+        if md > 0.0:
+            v = m.ports_i[e, PI_VALVE]
+            a = m.valves_f[v, VF_NOW] if v >= 0 else m.ports_f[e, PF_A]
+            w = md / (nf[n, NF_P] / (nf[n, NF_R] * m.ports_f[e, PF_T]) * max(a, 1e-7))
+            w = min(w, 400.0)
+            e_in += md * 0.5 * w * w
+            m_in += md
+    for j in range(ni[n, NI_K0], ni[n, NI_K0] + ni[n, NI_NK]):
+        k = m.nk_list[j]
+        x = m.necks_f[k, KF_MDOT] * (1.0 if m.necks_i[k, K_B] == n else -1.0)
+        if x > 0.0:
+            w = min(x / (max(m.necks_f[k, KF_RHO], 0.05) * max(m.necks_f[k, KF_AEFF], 1e-8)), 400.0)
+            e_in += x * 0.5 * w * w
+            m_in += x
+    B = cf[c, CF_BORE]
+    h = max(V1 / (0.25 * pi * B * B), 1e-3)
+    li = min(0.5 * h, 0.21 * B)
+    KM, KR, KT = cf[c, CF_KM], cf[c, CF_TUMB], cf[c, CF_KT]
+    s = cf[c, CF_TRAVEL + 0] * 0.0 + m.cyl_f[c, CF_MFILM]  # CF_MFILM holds the tumble share of the ports
+    up = sqrt(max(KT, 0.0) * (2.0 / 3.0))
+    # decay of the mean motion into turbulence, per kg
+    q = 0.3307 * sqrt(max(KT, 1e-6)) / li
+    tall = min(max((h / B - 0.30) / 0.55, 0.0), 1.0)
+    q_tumble = q * (0.12 + 1.6 * (1.0 - tall))
+    squeeze = -(V1 - V0) / max(V1, 1e-9)  # relative density rise during this step
+    g = dt / ma
+    p_m = KM * (1.0 - exp(-q * dt))
+    p_t = KR * (1.0 - exp(-q_tumble * dt))
+    eps = up * up * up / li
+    KM += g * ((1.0 - s) * e_in - m_in * KM) - p_m
+    KR += g * (s * e_in - m_in * KR) - p_t + KR * squeeze * (0.5 if tall > 0.0 else 0.0)
+    KT += p_m + p_t - g * m_in * KT + (2.0 / 3.0) * KT * squeeze
+    KT /= 1.0 + dt * eps / max(KT, 1e-9)
+    cf[c, CF_KM], cf[c, CF_TUMB], cf[c, CF_KT] = max(KM, 0.0), max(KR, 0.0), max(KT, 1e-4)
+    cf[c, CF_UP] = sqrt(cf[c, CF_KT] * (2.0 / 3.0)) * cf[c, CF_TURB]
 
 
 @nb.njit(**FAST)
 def ignite(m, c, n, s_ang):
     """Spark event: decide whether this cycle fires and set its initial conditions."""
-    cf, ci, nf, cr = m.cyl_f, m.cyl_i, m.nodes_f, m.crank
+    cf, ci, nf = m.cyl_f, m.cyl_i, m.nodes_f
+    r = max(ci[c, CI_ROT], 0)
     y1, y2 = nf[n, NF_Y1], nf[n, NF_Y2]
     air = max(1.0 - y1 - y2, 1e-6)
     phi = y2 * m.amb[4] / air
-    ok = m.ctrl_f[U_IGN] > 0.5 and cr[X_CUT] < 0.5 and ci[c, CI_COMB] != B_NONE
+    ok = m.ctrl_f[U_IGN] > 0.5 and m.crank[r, X_CUT] < 0.5 and ci[c, CI_COMB] != B_NONE and ci[c, CI_PLUGS] > 0
     ok = ok and 0.5 < phi < 2.0 and y1 < 0.45
     cf[c, CF_XB] = 0.0
     if not ok:
         ci[c, CI_FIRED] = 0
         return
     ci[c, CI_FIRED] = 1
+    ci[c, CI_KNOCKED] = 0
     cf[c, CF_MF0] = nf[n, NF_M2]
     cov = cf[c, CF_COV]
     cf[c, CF_RAND1] = max(1.0 + cov * np.random.standard_normal(), 0.4)
@@ -126,12 +195,12 @@ def ignite(m, c, n, s_ang):
     cf[c, CF_THIGN] = s_ang
     cf[c, CF_TIGN] = nf[n, NF_T]
     cf[c, CF_PIGN] = nf[n, NF_P]
-    cf[c, CF_CA50] = 1e3
-    # flame kernel: a 1.5 mm ball
+    cf[c, CF_CA50] = cf[c, CF_CA10] = cf[c, CF_CA90] = 1e3
+    cf[c, CF_UPIGN] = cf[c, CF_UP]
     rho = nf[n, NF_P] / (nf[n, NF_R] * nf[n, NF_T])
     cf[c, CF_RHOIGN] = rho
-    cf[c, CF_FRE] = 1.5e-3
-    cf[c, CF_FME] = cf[c, CF_FMB] = rho * (2.0 / 3.0) * pi * 1.5e-3 ** 3 * 0.25
+    cf[c, CF_FRE] = KERNEL
+    cf[c, CF_FME] = cf[c, CF_FMB] = ci[c, CI_PLUGS] * rho * (2.0 / 3.0) * pi * KERNEL ** 3 * 0.25
 
 
 @nb.njit(**FAST)
@@ -152,11 +221,13 @@ def burn(m, c, n, s_ang, dt):
             if z > 0.0:
                 x = 1.0 - exp(-5.0 * exp((cf[c, CF_WM] + 1.0) * log(z)))
             total = cf[c, CF_MF0]
-        else:  # premixed spike followed by mixing-controlled burning
+        else:
+            # Watson et al. (1980): fuel that mixed during the delay burns at once and hammers, the
+            # rest as fast as it finds air
             z = s_ang - cf[c, CF_THIGN] - cf[c, CF_DELAY]
             total = cf[c, CF_INJ]
             if z > 0.0:
-                pre = min(0.6, 0.06 * cf[c, CF_DELAY])
+                pre = cf[c, CF_PREMIX]
                 x = (pre * (1.0 - exp(-5.0 * (z / 8.0) ** 3))
                      + (1.0 - pre) * (1.0 - exp(-5.0 * (z / cf[c, CF_DUR]) ** 1.6)))
         dm = max(cf[c, CF_ETA] * total * x - cf[c, CF_XB], 0.0)
@@ -177,85 +248,112 @@ def burn(m, c, n, s_ang, dt):
         V = nf[n, NF_V]
         rho = (ma + mb * (sigma - 1.0)) / V  # unburned density, exact for the two zones together
         h = max(V / (0.25 * pi * cf[c, CF_BORE] ** 2), 1e-3)
-        # an off-centre plug is a central plug in a chamber `travel` times wider, cut to a sector
+        # An off-centre plug is a central plug in a chamber `travel` times wider, cut to a sector;
+        # several plugs share the chamber between them.
+        plugs = max(ci[c, CI_PLUGS], 1)
         tr2 = cf[c, CF_TRAVEL] ** 2
-        Rb = 0.5 * cf[c, CF_BORE] * cf[c, CF_TRAVEL]
-        vt = (mb * sigma + me - mb) / rho * tr2
+        Rb = 0.5 * cf[c, CF_BORE] * cf[c, CF_TRAVEL] / sqrt(plugs)
+        vt = (mb * sigma + me - mb) / rho * tr2 / plugs
         r, rmax = cf[c, CF_FRE], sqrt(Rb * Rb + h * h)
         for _ in range(2):
             vol, area = flame_ball(r, h, Rb)
-            r = min(max(r + (vt - vol) / max(area, 1e-7), 0.7 * r, 1.5e-3), 1.3 * r, rmax)
+            r = min(max(r + (vt - vol) / max(area, 1e-7), 0.7 * r, KERNEL), 1.3 * r, rmax)
         cf[c, CF_FRE] = r
-        area = flame_ball(r, h, Rb)[1] / tr2
+        area = flame_ball(r, h, Rb)[1] / tr2 * plugs
         sl = laminar_speed(Tu, p, phi, y1u)
         if sl <= 0.0:
             return 0.0
-        sp = max(abs(m.crank[X_OMEGA]) * m.crank[X_STROKE] / pi, 0.1)
-        # u' at TDC is 0.5 x mean piston speed without organised flow, up to ~1.0 with strong tumble
-        # (Heywood ch. 8); 0.8 suits a modern four-valve head. Amplified by rapid distortion.
-        up = 0.8 * cf[c, CF_TURB] * cf[c, CF_RAND1] * sp * exp(0.333 * log(max(rho / cf[c, CF_RHOIGN], 0.3)))
+        # turbulence of the unburned gas: from the chamber model, squeezed by the growing flame
+        up = cf[c, CF_UP] * cf[c, CF_RAND1] * exp(0.333 * log(max(rho * V / ma, 1.0)))
         li = 0.7 * min(h, 0.02) + 1e-3  # integral length scale follows the chamber height
         nu = 1.5e-5 * exp(1.7 * log(Tu / 300.0)) * 101325.0 / p
         micro = li * sqrt(15.0 / max(up * li / nu, 15.0))  # Taylor microscale
-        grow = 1.0 - exp(-r / (0.5 * li) * cf[c, CF_RAND2])  # small kernels feel only small eddies
+        z = r / li * cf[c, CF_RAND2]
+        grow = 1.0 - 1.0 / sqrt(1.0 + 3.0 * z * z)  # small kernels feel only small eddies
         me = min(me + dt * rho * area * (up * grow + sl), ma)
+        # the wrinkled front consumes faster than a smooth one while eddies stretch it
         dmb = min(dt * (rho * area * sl + (me - mb) * sl / micro), me - mb)
         cf[c, CF_FME], cf[c, CF_FMB] = me, mb + dmb
         dm = cf[c, CF_ETA] * cf[c, CF_MF0] * dmb / ma
+        if ci[c, CI_KNOCKED]:  # the rest goes off by itself, everywhere at once
+            left = max(cf[c, CF_ETA] * cf[c, CF_MF0] - cf[c, CF_XB], 0.0)
+            dk = left * min(dt / 1.2e-4, 1.0)
+            cf[c, CF_FMB] = min(cf[c, CF_FMB] + dk / max(cf[c, CF_MF0] * cf[c, CF_ETA], 1e-12) * ma, ma)
+            cf[c, CF_FME] = max(cf[c, CF_FME], cf[c, CF_FMB])
+            # half of this sudden pressure rise sloshes across the bore as sound
+            cf[c, CF_VOSC] += (0.5 * dk * m.amb[9] * 0.3 / V) * 2.0 * pi * cf[c, CF_KNOCKC]
+            dm += dk
     dm = min(dm, fuel, air / afr)
     cf[c, CF_XB] += dm
     return max(dm, 0.0)
 
 
 @nb.njit(**FAST)
-def chambers(m, dt, da):
-    """Advance every chamber by one step (da = crank degrees). Returns indicated torque."""
+def chambers(m, dt):
+    """Advance every chamber by one step; adds its torque to its shaft(s)."""
     cf, ci, nf, cr = m.cyl_f, m.cyl_i, m.nodes_f, m.crank
     afr = m.amb[4]
     pcase = m.amb[0]
-    rad = da * DEG
-    torque = 0.0
     for c in range(ci.shape[0]):
         n = ci[c, CI_NODE]
+        rot = ci[c, CI_ROT]
+        da = cr[rot, X_OMEGA] * dt / DEG * abs(cf[c, CF_RATIO]) if rot >= 0 else 0.0
         per = cf[c, CF_PERIOD]
         a0 = cf[c, CF_THPREV]
         a1 = a0 + da
         wrap = a1 >= per
         kind = ci[c, CI_KIND]
         V0 = nf[n, NF_V]
+        xa0 = V0
+        if kind == C_OPPOSED:
+            xa0 = cf[c, CF_AP] * crank_slider(cf[c, CF_R], cf[c, CF_L], 0.0, a0)
+            r2 = ci[c, CI_ROT2]
+            if r2 >= 0:
+                t2 = cf[c, CF_TH2] + cr[r2, X_OMEGA] * dt / DEG * abs(cf[c, CF_RATIO2])
+                cf[c, CF_TH2] = t2 - 2160.0 if t2 >= 2160.0 else t2
         V1 = chamber_volume(cf, c, kind, a1)
         p_old = nf[n, NF_P]
         # predicted mid-step pressure already includes the piston motion through PDOT
         pbar = nf[n, NF_PBAR]
         T = nf[n, NF_T]
         liner = pi * cf[c, CF_BORE] * max(V0 - cf[c, CF_VC], 0.0) / cf[c, CF_AP]
-        q = cf[c, CF_HCOEF] * (cf[c, CF_AHEAD] * (T - cf[c, CF_THEAD]) + cf[c, CF_APIST] * (T - cf[c, CF_TPIST])
-                               + liner * (T - cf[c, CF_TLINER]))
+        hc = cf[c, CF_HCOEF]
+        q1 = hc * cf[c, CF_AHEAD] * (T - cf[c, CF_THEAD])
+        q2 = hc * cf[c, CF_APIST] * (T - cf[c, CF_TPIST])
+        q3 = hc * liner * (T - cf[c, CF_TLINER])
+        q = q1 + q2 + q3
+        cf[c, CF_QHEAD] += q1 * dt
+        cf[c, CF_QPIST] += q2 * dt
+        cf[c, CF_QLIN] += q3 * dt
+        stir(m, c, n, dt, V0, V1)
         dE = dt * (nf[n, NF_DE] - q) - pbar * (V1 - V0)
         dm = dt * nf[n, NF_DM]
         d1, d2 = dt * nf[n, NF_DM1], dt * nf[n, NF_DM2]
         s1 = a1 - per if a1 > 0.5 * per else a1  # signed angle around firing TDC
         s0 = s1 - da
 
-        # port injection: each kilogram of fresh air drawn in brings its share of fuel vapour
-        lam = max(m.ctrl_f[U_LAMBDA], 0.3)
-        fuel_on = m.ctrl_f[U_FUEL] > 0.5
+        lam = max(cf[c, CF_LAMBDA] if cf[c, CF_LAMBDA] > 0.0 else m.ctrl_f[U_LAMBDA], 0.3)
+        r_ = max(rot, 0)
+        fuel_on = m.ctrl_f[U_FUEL] > 0.5 and cr[r_, X_FUELCUT] < 0.5
         mode = ci[c, CI_FUEL]
         f = 0.0
-        if mode == F_PORT and fuel_on:
-            for e in range(m.nodes_i[n, NI_P0], m.nodes_i[n, NI_P0] + m.nodes_i[n, NI_NP]):
-                if m.ports_f[e, PF_FUEL] > 0.5 and m.ports_f[e, PF_MDOT] > 0.0:
-                    i = m.ports_i[e, PI_CELL]
-                    yb, yf = m.W[W_Y1, i], m.W[W_Y2, i]
-                    f += m.ports_f[e, PF_MDOT] * max(max(1.0 - yb - yf, 0.0) / (afr * lam) - yf, 0.0) * dt
+        if mode == F_DIRECT and fuel_on and ci[c, CI_COMB] != B_DIESEL:
+            # into the cylinder: metered to the air of the last cycle, trimmed after the intake closes
+            soi = cf[c, CF_SOI]
+            if a0 <= soi < a1:
+                cf[c, CF_INJDONE] = 0.0
+                cf[c, CF_INJ] = cf[c, CF_MAIR] / (afr * lam)
+            if soi <= a1 < soi + cf[c, CF_DOI]:
+                f = min(cf[c, CF_INJ] * da / cf[c, CF_DOI], max(cf[c, CF_INJ] - cf[c, CF_INJDONE], 0.0))
+            elif cf[c, CF_IVC] < a1 < cf[c, CF_IVC] + 40.0:
+                f = max(cf[c, CF_MAIR] / (afr * lam) - nf[n, NF_M2], 0.0) * min(da / 10.0, 1.0)
+            cf[c, CF_INJDONE] += f
         elif mode == F_PREMIXED and ci[c, CI_CASE] >= 0:
             # two-strokes burn what they trap but drink what flows through the transfer ports
             for e in range(m.nodes_i[n, NI_P0], m.nodes_i[n, NI_P0] + m.nodes_i[n, NI_NP]):
                 if m.ports_f[e, PF_STRAT] == 0.0:
                     x = m.ports_f[e, PF_MDOT]
                     cf[c, CF_FUELACC] += dt * x * (m.W[W_Y2, m.ports_i[e, PI_CELL]] if x > 0.0 else nf[n, NF_Y2])
-        elif mode == F_DIRECT and cf[c, CF_IVC] < a1 < cf[c, CF_IVC] + 40.0 and fuel_on:
-            f = cf[c, CF_MAIR] / (afr * lam) * da / 40.0
         if f > 0.0:
             dm += f
             d2 += f
@@ -275,23 +373,28 @@ def chambers(m, dt, da):
             cf[c, CF_MAIR] = mass - nf[n, NF_M1] - nf[n, NF_M2]
             cf[c, CF_VE] = cf[c, CF_MAIR] / (m.amb[2] * cf[c, CF_VDISP])
             if ci[c, CI_COMB] != B_DIESEL and ci[c, CI_CASE] < 0:  # a diesel's quantity is set at injection
-                cf[c, CF_FUELCYC] = nf[n, NF_M2] if mode != F_DIRECT else cf[c, CF_MAIR] / (afr * lam)
+                cf[c, CF_FUELCYC] = nf[n, NF_M2] if mode != F_DIRECT else max(cf[c, CF_MAIR] / (afr * lam), nf[n, NF_M2])
             cf[c, CF_KNOCK] = 0.0
 
         if ci[c, CI_COMB] == B_DIESEL:
-            soi = -m.ctrl_f[U_SPARK]
+            soi = -(m.ctrl_f[U_SPARK] + cf[c, CF_SPARK])
             if s0 < soi <= s1:  # injection: fuel quantity follows the pedal
-                if fuel_on and cr[X_CUT] < 0.5:
+                if fuel_on and cr[r_, X_CUT] < 0.5 and mode == F_DIRECT:
                     air = max(nf[n, NF_M] - nf[n, NF_M1], 0.0)
-                    cf[c, CF_INJ] = air / (afr * lam) * min(max(m.ctrl_f[U_THROTTLE], m.ctrl_f[U_SPARE]), 1.0)
-                    # Assanis et al. (2003) ignition delay
-                    tau = 2.4e-3 * exp(-1.02 * log(nf[n, NF_P] * 1e-5) + 2100.0 / nf[n, NF_T])
-                    cf[c, CF_DELAY] = min(max(tau * cr[X_OMEGA] / DEG, 1.0), 40.0)
+                    pedal = min(max(m.ctrl_f[U_THROTTLE], m.ctrl_f[U_SPARE]), 1.0)
+                    cf[c, CF_INJ] = air / (afr * lam) * pedal
+                    # Assanis et al. (2003) ignition delay; a pilot injection has warmed the charge
+                    tau = 2.4e-3 * exp(-1.02 * log(nf[n, NF_P] * 1e-5) + 2100.0 / nf[n, NF_T]) * (1.0 - 0.7 * min(cf[c, CF_PILOT] * 5.0, 1.0))
+                    w = cr[r_, X_OMEGA] / DEG * abs(cf[c, CF_RATIO])
+                    cf[c, CF_DELAY] = min(max(tau * w, 1.0), 40.0)
+                    phi = max(pedal / lam, 0.02)
+                    ms = max(cf[c, CF_DELAY] / max(w, 1.0) * 1e3, 0.05)
+                    cf[c, CF_PREMIX] = min(max(1.0 - 0.926 * exp(0.37 * log(phi) - 0.26 * log(ms)), 0.02), 0.8)
                     cf[c, CF_FUELCYC] = cf[c, CF_INJ]
                     cf[c, CF_THIGN] = soi
                     cf[c, CF_XB] = 0.0
                     ci[c, CI_FIRED] = 1
-                    cf[c, CF_CA50] = 1e3
+                    cf[c, CF_CA50] = cf[c, CF_CA10] = cf[c, CF_CA90] = 1e3
                     cf[c, CF_INJDONE] = 0.0
                 else:
                     cf[c, CF_INJ] = 0.0
@@ -313,8 +416,13 @@ def chambers(m, dt, da):
             nf[n, NF_M2] -= dmf
             nf[n, NF_M1] += dmf * (1.0 + afr)
             tot = cf[c, CF_INJ] if ci[c, CI_COMB] == B_DIESEL else cf[c, CF_MF0]
+            tot *= cf[c, CF_ETA]
+            if cf[c, CF_CA10] > 900.0 and cf[c, CF_XB] >= 0.1 * tot:
+                cf[c, CF_CA10] = s1
             if cf[c, CF_CA50] > 900.0 and cf[c, CF_XB] >= 0.5 * tot:
                 cf[c, CF_CA50] = s1
+            if cf[c, CF_CA90] > 900.0 and cf[c, CF_XB] >= 0.9 * tot:
+                cf[c, CF_CA90] = s1
         if ci[c, CI_FIRED] and s1 > cf[c, CF_EVO]:
             ci[c, CI_FIRED] = 0  # the opening exhaust valve blows the flame out
 
@@ -324,16 +432,46 @@ def chambers(m, dt, da):
         nf[n, NF_TBURN] = (nf[n, NF_TBURN] * exp(nf[n, NF_R] / nf[n, NF_CP] * log(p / p_old)) if cf[c, CF_EVO] < a1 < cf[c, CF_IVC]
                            else nf[n, NF_T])
         nf[n, NF_PDOT] = (p - p_old) / dt
+        nf[n, NF_K] = cf[c, CF_KT]
+        if cf[c, CF_VOSC] != 0.0 or cf[c, CF_POSC] != 0.0:  # knock: the gas rings across the bore
+            w = 2.0 * pi * cf[c, CF_KNOCKC]
+            z = 0.03
+            cs, sn, dc = cos(w * dt), sin(w * dt), exp(-z * w * dt)
+            x, v = cf[c, CF_POSC], cf[c, CF_VOSC]
+            cf[c, CF_POSC] = dc * (x * cs + v / w * sn)
+            cf[c, CF_VOSC] = dc * (v * cs - x * w * sn)
+            if abs(x) + abs(v) / w < 10.0:
+                cf[c, CF_POSC] = cf[c, CF_VOSC] = 0.0
+
         pback = pcase
         if ci[c, CI_CASE] >= 0:  # crankcase under the piston (two-strokes)
             k = ci[c, CI_CASE]
-            nf[k, NF_DV] = -(V1 - V0)
+            nf[k, NF_DV] -= V1 - V0
             pback = nf[k, NF_PBAR]
         work = (pbar - pback) * (V1 - V0)
-        if da > 1e-4:
-            torque += work / rad
-        else:  # crank (almost) standing still
-            torque += (pbar - pback) * (chamber_volume(cf, c, kind, a0 + 0.01) - V0) / (0.01 * DEG)
+        if rot >= 0:
+            if da > 1e-4:
+                rad = da * DEG
+                if kind == C_OPPOSED and ci[c, CI_ROT2] >= 0:
+                    wa = (pbar - pback) * (cf[c, CF_AP] * crank_slider(cf[c, CF_R], cf[c, CF_L], 0.0, a1) - xa0)
+                    cr[rot, X_TGAS] += wa / rad * abs(cf[c, CF_RATIO])
+                    r2 = ci[c, CI_ROT2]
+                    cr[r2, X_TGAS] += (work - wa) / max(cr[r2, X_OMEGA] * dt, 1e-9)
+                else:
+                    cr[rot, X_TGAS] += work / rad * abs(cf[c, CF_RATIO])
+            else:  # crank (almost) standing still
+                cr[rot, X_TGAS] += ((pbar - pback) * (chamber_volume(cf, c, kind, a0 + 0.01) - V0) / (0.01 * DEG)
+                                    * abs(cf[c, CF_RATIO]))
+        if kind == C_PISTON:  # the rod pushes the piston against the liner; when the side changes it slaps
+            sn = (cf[c, CF_R] * sin(a1 * DEG) - cf[c, CF_OFF]) / cf[c, CF_L]
+            w = cr[rot, X_OMEGA] * cf[c, CF_RATIO] if rot >= 0 else 0.0
+            acc = cf[c, CF_R] * w * w * (cos(a1 * DEG) + cf[c, CF_R] / cf[c, CF_L] * cos(2.0 * a1 * DEG))
+            side = ((p - pback) * cf[c, CF_AP] - cf[c, CF_MREC] * acc) * sn / sqrt(1.0 - sn * sn)
+            old = cf[c, CF_SIDE]
+            if side * old < 0.0 and dt > 0.0:
+                gap = 4.0e-5 * cf[c, CF_BORE] / 0.086
+                cf[c, CF_SLAP] += cf[c, CF_MREC] * 1.651 * exp(log(abs(side - old) / dt * gap * gap / max(cf[c, CF_MREC], 1e-3)) / 3.0)
+            cf[c, CF_SIDE] = side
         cf[c, CF_WORK] += work
         cf[c, CF_QWACC] += q * dt
         cf[c, CF_PMAXACC] = max(cf[c, CF_PMAXACC], p)
@@ -346,71 +484,36 @@ def chambers(m, dt, da):
             cf[c, CF_PMAX], cf[c, CF_PMAXACC] = cf[c, CF_PMAXACC], 0.0
             cf[c, CF_TMAX], cf[c, CF_TMAXACC] = cf[c, CF_TMAXACC], 0.0
             cf[c, CF_QW], cf[c, CF_QWACC] = cf[c, CF_QWACC], 0.0
-            cf[c, CF_CA50OUT] = cf[c, CF_CA50]
+            cf[c, CF_CA50OUT], cf[c, CF_CA10O], cf[c, CF_CA90O] = cf[c, CF_CA50], cf[c, CF_CA10], cf[c, CF_CA90]
             cf[c, CF_KNOCKOUT] = cf[c, CF_KNOCK]
             cf[c, CF_TEXH] = nf[n, NF_T]
             if ci[c, CI_CASE] >= 0:
                 cf[c, CF_FUELCYC], cf[c, CF_FUELACC] = cf[c, CF_FUELACC], 0.0
             ci[c, CI_CYCLES] += 1
-            if cf[c, CF_CA50SET] > 0.0 and cf[c, CF_CA50] < 900.0:
+            if cf[c, CF_KSTEP] > 0.0:  # knock control: back off at once, come back slowly
+                if ci[c, CI_KNOCKED]:
+                    cf[c, CF_RETARD] = min(cf[c, CF_RETARD] + cf[c, CF_KSTEP], 25.0)
+                else:
+                    cf[c, CF_RETARD] = max(cf[c, CF_RETARD] - 0.08 * cf[c, CF_KSTEP], 0.0)
+            if cf[c, CF_CA50SET] > -900.0 and cf[c, CF_CA50] < 900.0:
                 # self-tuning ignition: steer combustion phasing to the requested CA50
-                cf[c, CF_SPARK] = min(max(cf[c, CF_SPARK] + 0.35 * (cf[c, CF_CA50] - cf[c, CF_CA50SET]), 0.0), 50.0)
-    return torque
+                want = cf[c, CF_CA50SET] + cf[c, CF_RETARD]
+                cf[c, CF_SPARK] = min(max(cf[c, CF_SPARK] + 0.35 * (cf[c, CF_CA50] - want), -25.0), 55.0)
 
 
 @nb.njit(**FAST)
 def knock_integral(m, dt):
-    """Livengood-Wu autoignition integral with the Douaud-Eyzat delay (reported, not applied)."""
+    """Livengood-Wu autoignition integral with the Douaud-Eyzat delay. At 1 the end gas explodes."""
     cf, ci, nf = m.cyl_f, m.cyl_i, m.nodes_f
     for c in range(ci.shape[0]):
-        if ci[c, CI_COMB] == B_DIESEL or not ci[c, CI_FIRED] or cf[c, CF_CA50] < 900.0:
+        if ci[c, CI_COMB] == B_DIESEL or ci[c, CI_COMB] == B_NONE or not ci[c, CI_FIRED] or ci[c, CI_KNOCKED]:
             continue
+        if cf[c, CF_XB] > 0.9 * cf[c, CF_MF0] * cf[c, CF_ETA]:
+            continue  # nothing left that could knock
         n = ci[c, CI_NODE]
         p = nf[n, NF_P]
         Tu = cf[c, CF_TIGN] * exp(0.25 * log(max(p / cf[c, CF_PIGN], 0.05)))
-        tau = 17.68e-3 * (m.amb[5] / 100.0) ** 3.402 * exp(-1.7 * log(p / 101325.0) + 3800.0 / Tu)
+        tau = 17.68e-3 * (cf[c, CF_OCT] / 100.0) ** 3.402 * exp(-1.7 * log(p / 101325.0) + 3800.0 / Tu)
         cf[c, CF_KNOCK] += dt / tau
-
-
-@nb.njit(**FAST)
-def crankshaft(m, dt, torque):
-    """Crank speed: held by a dyno, or free with inertia, friction, load, starter and limiter."""
-    x, u = m.crank, m.ctrl_f
-    om = x[X_OMEGA]
-    x[X_TGAS] = torque
-    sp = abs(om) * x[X_STROKE] / pi
-    pk = 0.0
-    for c in range(m.cyl_f.shape[0]):
-        pk += m.cyl_f[c, CF_PMAX]
-    pk /= max(m.cyl_f.shape[0], 1)
-    # Chen & Flynn (1965) friction mean effective pressure
-    fmep = x[X_FA] + x[X_FB] * pk + x[X_FC] * sp + x[X_FD] * sp * sp
-    tf = fmep * x[X_VDISP] / (2.0 * pi * x[X_NREV])
-    x[X_TFRIC] = tf
-    x[X_TAVG] += (torque - tf - x[X_TAVG]) * min(dt * max(om, 20.0) / (4.0 * pi * x[X_NREV]), 1.0)
-    rpm = om * 30.0 / pi
-    if u[U_LIMIT] > 0.0:  # ignition-cut limiter with hysteresis
-        if rpm > u[U_LIMIT]:
-            x[X_CUT] = 1.0
-        elif rpm < u[U_LIMIT] - 120.0:
-            x[X_CUT] = 0.0
-    if x[X_MODE] == MODE_DYNO:
-        tgt = u[U_RPM] * pi / 30.0
-        x[X_OMEGA] += (tgt - om) * min(dt / 0.02, 1.0)
-        x[X_TLOAD] = torque - tf
-        u[U_SPARE] = 0.0
-        return
-    load = u[U_LOAD] * (rpm / 1000.0) ** 2 if x[X_LOADSPD] > 0.5 else u[U_LOAD]
-    start = 0.0
-    if u[U_STARTER] > 0.5 and rpm < 350.0:
-        start = 7.0e5 * x[X_VDISP] / (2.0 * pi) * (1.0 - rpm / 350.0) + tf
-    net = torque + start - (tf + load) * min(max(om, 0.0) / 3.0, 1.0)
-    x[X_TLOAD], x[X_TNET] = load, net
-    x[X_OMEGA] = max(om + dt * net / x[X_INERTIA], 0.0)
-    if u[U_IDLE] > 0.0:  # idle air control, a slow integrator with a proportional part
-        err = (u[U_IDLE] - rpm) / u[U_IDLE]
-        x[X_TNET] = net
-        m.ctrl[U_SPARE] = min(max(m.ctrl[U_SPARE] + dt * 0.12 * err, 0.0), 0.3)
-        u[U_SPARE] = min(max(m.ctrl[U_SPARE] + 0.15 * err, 0.0), 0.4)
-    else:
-        u[U_SPARE] = 0.0
+        if cf[c, CF_KNOCK] >= 1.0 and ci[c, CI_COMB] == B_FLAME:
+            ci[c, CI_KNOCKED] = 1
