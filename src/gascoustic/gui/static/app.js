@@ -1,325 +1,193 @@
-import { FONT, PROBE_LIGHT, QUANTITY, num } from './palette.js';
+// The window: connects to the simulation and ties the panels together.
+import { FONT, num } from './palette.js';
+import { Bench } from './canvas.js';
+import { Controls, Figures, Sound } from './console.js';
+import { Doc, nameIn } from './model.js';
 import { FieldView } from './field.js';
-import { Stage } from './stage.js';
+import { Inspector } from './inspector.js';
+import { Jobs, TextView, about, examples, guide, projects, saveAs, shortcuts, wizard } from './dialogs.js';
+import { Library, Tree } from './library.js';
+import { LiveData, VIEWS } from './live.js';
 import { Scopes } from './scopes.js';
-import { drawSweep } from './strips.js';
+import { $, ask2, button, contextMenu, dialog, download, dropMenu, el, icon, keep, menuBar, recall, say, splitter, tabs, tip, toast } from './ui.js';
+import { parse, setUnits } from './units.js';
 
-const $ = (id) => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-const state = { project: null, listen: ['mic', 0], paused: false, frozen: false, sound: false, controls: {}, sweeps: [], presets: [] };
-let ws, retry = 0;
+const state = { project: null, listen: ['mic', 0], paused: false, frozen: false, presets: [], probes: [], problems: [], log: [], speed: null };
+let ws, retry = 0, field = null, figures;
 const send = (cmd, args = {}) => { if (ws?.readyState === 1) ws.send(JSON.stringify({ cmd, ...args })); };
+const isField = () => state.project?.kind === 'field';
 
-// --- views ------------------------------------------------------------------------------------
-const stage = new Stage($('stage'), $('legend'), $('tip'), {
-  pick: (h) => probeMenu(h),
-  moveProbe: (id, pipe, x) => send('probe_move', { id, pipe, x }),
-  toggleHole: (c) => { const v = (state.controls[c] ?? 0) > 0.5 ? 0 : 1; setControl(c, v); },
+// --- the document and what shows it ------------------------------------------------------------------------
+const doc = new Doc(), live = new LiveData(doc);
+const bench = new Bench($('bench'), doc, live, {
+  select: () => { inspector.open(); tree.mark(); state.near = null; count(); }, open: (id) => { right.open('props'); if (id) inspector.focus(); }, view: () => { say(zoomB, `${Math.round(bench.view.k * 100)} %`); }, at: (x, y) => say($('where'), `${Math.round(x)}, ${Math.round(y)}`),
+  tool: (t) => setTool(t), hint: toast, menu: partMenu, tip: showTip, legend: () => { if (live.cap && live.by) legendLater(); }, inserted: (id) => { if (id && doc.model.parts[id]?.type === 'probe') asProbe(id); else if (id) right.open('props'); bench.top.focus({ preventScroll: true }); },
+  addProbe: (s) => addProbe(s), moveProbe: (id, s) => { doc.edit('Move probe', (m) => { const p = m.probes.find((q) => q.id === id); if (p) place(p, s); }, { drawing: true, sent: true }); send('probe_move', { id, ...(s.pipe ? { pipe: s.pipe, x: s.length } : { part: s.part, x: 0 }) }); }, pickProbe: (id) => { bottom.open('scopes'); send('listen', { kind: 'probe', id }); },
 });
-const scopes = new Scopes($('strips'), document.querySelector('.spectrum'), {
-  quantity: (id, quantity) => send('probe_quantity', { id, quantity }),
+const send2 = (cmd, a) => send(cmd, a), scopes = new Scopes($('strips'), document.querySelector('.spectrum'), {
+  quantity: (id, quantity) => { doc.edit('Probe quantity', (m) => { const p = m.probes.find((q) => q.id === id); if (p) p.quantity = quantity; }, { drawing: true, sent: true }); send('probe_quantity', { id, quantity }); },
   listen: (id) => send('listen', state.listen[0] === 'probe' && state.listen[1] === id ? { kind: 'mic', id: 0 } : { kind: 'probe', id }),
-  remove: (id) => send('probe_remove', { id }),
-  scrub: (f, on) => { state.scrub = on; if (f != null) stage.phase = (((f - (state.shift || 0)) % 1) + 1) % 1; },
-  rate: showRate,
-  values: (v, level) => { showLevel(level); if (v) showFigures(v); },
+  more: (b, p, o) => dropMenu(b, [{ label: 'Show on the board', off: isField(), run: () => bench.show(p.pipe || p.part || p.node) }, { label: 'Rename…', off: isField(), run: () => renameProbe(p) }, '-', ...(o.list.length ? [{ title: 'Show in one graph with' }, ...o.list.map((g) => ({ label: g.label, run: () => scopes.join(p.id, g.id) }))] : []), { label: 'Own graph', off: o.alone, run: () => scopes.join(p.id, null) }, '-', { label: 'Remove probe', run: () => removeProbe(p.id) }]),
+  scrub: (f, on) => { state.scrub = on; if (f != null) { live.phase = (((f - (state.shift || 0)) % 1) + 1) % 1; bench.redraw('low'); } }, rate: showRate, zoomed: (z) => { if (tools.unzoom) tools.unzoom.disabled = !z; }, table: saveGraphs,
+  values: (v, level) => { sound.out.last !== undefined || (sound.out.last = ''); showLevel(level); if (v) { figures.show(v); state.rpm = v[0]; const m = state.project?.meta; if (m?.cylinders || m?.rotors) scopes.firing((v[0] / 60) * (m.rotors ? m.rotors : (m.cylinders * 360) / (m.period || 720))); } },
 });
-let field = null; // the 2D view, made when first needed
+const inspector = new Inspector($('props'), doc, bench, {}), library = new Library($('parts'), doc, bench), tree = new Tree($('model'), doc, bench), controls = new Controls($('console'), send2), jobs = new Jobs(send2), textView = new TextView(send2); figures = new Figures($('figures'));
 
-// --- connection -------------------------------------------------------------------------------
+// --- sending edits ---------------------------------------------------------------------------------------------
+// Live settings go out at once, everything else as the whole model shortly after the last change.
+let waiting = null, slide = null;
+doc.on('change', (c) => {
+  state.near = null; title(); tree.update(); count(); emptyBoard(); if (c.remote) return;
+  if (c.param) { flush(); slide = c.param; slide.frame ||= requestAnimationFrame(() => { for (const id of slide.ids) send('param', { id, key: slide.key, value: slide.value }); slide = null; }); } else if (!c.sent) { waiting = { why: c.why, drawing: (waiting?.drawing ?? true) && !!c.drawing }; clearTimeout(flush.timer); flush.timer = setTimeout(flush, 350); }
+  clearTimeout(state.saver); state.saver = setTimeout(() => { try { localStorage.setItem('gascoustic.recover', JSON.stringify({ t: Date.now(), name: doc.model.name, model: doc.model })); } catch { /* no room: the server still has it */ } }, 1500);
+});
+function flush() { clearTimeout(flush.timer); if (!waiting) return; const w = waiting; waiting = null; send('model', { model: doc.model, why: w.why, drawing: w.drawing }); }
+doc.on('load', () => { title(); tree.update(); emptyBoard(); }); doc.on('state', title);
+window.addEventListener('beforeunload', (e) => { flush(); if (doc.modified) e.preventDefault(); });
+
+// --- connection ---------------------------------------------------------------------------------------------------
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { retry = 0; toast(null); };
-  ws.onmessage = (e) => (typeof e.data === 'string' ? onJson(JSON.parse(e.data)) : onBinary(e.data));
-  ws.onclose = () => { toast('The simulation has stopped. Start it again in the terminal with "gascoustic gui"; this page reconnects by itself.', true); setTimeout(connect, Math.min(1000 * 2 ** retry++, 8000)); };
+  ws = new WebSocket(`ws://${location.host}/ws`); ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { retry = 0; toast(null); state.heard = false; setTimeout(() => { if (!state.heard) send('hello'); }, 250); }; ws.onmessage = (e) => (typeof e.data === 'string' ? onJson(JSON.parse(e.data)) : onBinary(e.data));
+  ws.onclose = () => { toast('The simulation has stopped. Start it again in the terminal with "gascoustic gui"; this page reconnects by itself.', true); state.speed = null; setTimeout(connect, Math.min(1000 * 2 ** retry++, 8000)); };
 }
-
 function onBinary(buf) {
-  const v = new DataView(buf), type = v.getUint32(0, true), hl = v.getUint32(4, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl)));
-  let o = 8 + hl;
-  if (type === 5) { // the stream: sound for the loudspeaker, everything else for the graphs
-    if (state.player && state.sound && head.na) { const x = new Float32Array(buf, o, head.na).slice(); state.player.port.postMessage(x, [x.buffer]); }
-    scopes.data(buf);
-  } else if (type === 1) { if (state.player) { const x = new Float32Array(buf, o, head.n).slice(); state.player.port.postMessage(x, [x.buffer]); } }
-  else if (type === 2) {
-    const n = head.snaps * 4 * head.cells; head.data = new Uint16Array(buf, o, n); o += 2 * n; o += (n % 4 ? 4 - (n % 4) : 0) * 2;
-    head.nodeData = new Float32Array(buf, o, head.snaps * 4 * head.nodes);
-    if (!stage.project) return;
-    stage.setCapture(head); touched = true; const m = state.project.meta, per = m.period || 720; state.shift = head.engine ? ((((head.crank[0] - (m.phases?.[0] || 0)) % per) + per) % per) / per : 0;
-  } else if (type === 4 && field?.active) field.frame(head, buf, o);
+  const v = new DataView(buf), type = v.getUint32(0, true), hl = v.getUint32(4, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl))), o = 8 + hl;
+  if (type === 5) { sound.play(buf, o, head.na); scopes.data(buf); } // the stream: sound for the loudspeaker, everything else for the graphs
+  else if (type === 1) sound.play(buf, o, head.n); else if (type === 4) { if (field?.active) field.frame(head, buf, o); }
+  else if (type === 2 && !isField() && live.capture(head, buf, o)) { const m = state.project?.meta || {}, per = m.period || 720; state.shift = head.engine ? ((((head.crank[0] - (m.phases?.[0] || 0)) % per) + per) % per) / per : 0; bench.redraw('low'); legendLater(true); }
 }
-
-function onJson(m) {
-  const f = {
-    presets: () => { state.presets = m.items; },
-    busy: () => { $('busy').hidden = false; $('busy').textContent = m.text; },
-    ready: () => { $('busy').hidden = true; toast(null); $('dlg-library').close(); if (state.applying) { state.applying = false; $('dlg-edit').close(); } state.player?.port.postMessage('flush'); },
-    project: () => openProject(m),
-    text: () => { state.project.text = m.text; $('yaml').value = m.text; },
-    hint: () => toast(m.text),
-    probes: () => { stage.probes = m.items; if (field) field.probes = m.items; scopes.gases = state.project.gases; scopes.setProbes(m.items, state.project.quantities, state.listen); fillListen(); },
-    controls: () => showControls(m),
-    listen: () => { state.listen = [m.kind, m.id]; scopes.setListen(state.listen); fillListen(); state.player?.port.postMessage('flush'); },
-    paused: () => { state.paused = m.value; scopes.pause(m.value); $('btn-pause').setAttribute('aria-pressed', m.value); $('btn-pause').textContent = m.value ? 'Continue' : 'Pause'; $('speed').textContent = m.value ? 'paused' : ''; },
-    status: () => showStatus(m),
-    error: () => { $('busy').hidden = true; if (state.applying) { $('edit-error').textContent = m.text; state.applying = false; } else toast(m.text); },
-    job: () => showJob(m),
-    sweep: () => { if (m.reset) { state.sweeps = [...state.sweeps.slice(-1), []]; } else state.sweeps.at(-1).push(m.point); showSweep(); },
-    field: () => field?.info(m),
-  }[m.type];
-  f?.();
-}
-
-// --- project ------------------------------------------------------------------------------------
-function openProject(p) {
-  const fresh = state.project?.name !== p.name || state.project?.kind !== p.kind;
-  state.project = p; state.listen = p.listen || ['mic', 0];
-  document.title = `${p.name} – Gascoustic`; $('project-name').textContent = p.name;
-  $('yaml').value = p.text; $('edit-about').textContent = p.description || 'Everything about this simulation is described here.'; $('edit-error').textContent = '';
-  const isField = p.kind === 'field', engine = p.kind === 'engine';
-  document.body.dataset.kind = p.kind;
-  for (const id of ['colour-by', 'strobe-box', 'btn-freeze', 'stage-hint']) $(id).hidden = isField;
-  $('field-tools').hidden = !isField; $('level').replaceChildren(); $('speed').textContent = ''; scopes.clear(); scopes.setMode(isField ? 'field' : engine ? 'crank' : 'time');
-  if (isField) { field ||= new FieldView($('stage'), $('legend'), $('field-tools'), $('tip'), send, probeMenu); stage.project = null; stage.cap = null; field.open(p); }
-  else { field?.close(); stage.setProject(p); stage.colourReady = false; }
-  if (fresh) { state.sweeps = []; $('sweep-table').replaceChildren(); }
-  const d = $('detail'); d.replaceChildren(new Option(`Auto (${p.rate / 1000} kHz)`, 'auto'), ...[16, 24, 32, 48, 64, 96].map((k) => new Option(`${k} kHz grid`, k * 1000))); d.value = p.detail; d.parentElement.hidden = isField;
-  showNotes(p); showActions(p); fillListen();
-  $('figures').hidden = !engine; figs = null;
-  if (engine) { $('rec-a').value = Math.max(1000, p.meta.idle); $('rec-b').value = p.meta.redline; $('sw-a').value = Math.max(1000, Math.ceil(p.meta.idle / 500) * 500); $('sw-b').value = p.meta.redline; $('sw-s').value = p.meta.redline > 9000 ? 1000 : 500; }
-  for (const e of document.querySelectorAll('.engine-only')) e.hidden = !engine;
-}
-
-function fillListen() {
-  const s = $('listen'), p = state.project;
-  if (!p) return;
-  const mics = el('optgroup', { label: 'Microphones' }), prs = el('optgroup', { label: 'Inside, at a probe' });
-  (p.mics || []).forEach((m, i) => mics.append(new Option(m.label, `mic|${i}`)));
-  (stage.probes || []).forEach((q, i) => prs.append(new Option(`${i + 1}: ${q.label}`, `probe|${q.id}`)));
-  s.replaceChildren(...[mics, prs].filter((g) => g.children.length));
-  s.value = `${state.listen[0]}|${state.listen[1]}`;
-  if (!s.value && s.options.length) s.selectedIndex = 0;
-  const i = (stage.probes || []).findIndex((q) => q.id === state.listen[1]);
-  $('spec-title').textContent = state.listen[0] === 'probe' ? `Spectrum at probe ${i + 1}` : 'Spectrum at the microphone';
-}
-
-// --- controls -------------------------------------------------------------------------------------
-function setControl(name, value, from) {
-  state.controls[name] = value; stage.controls = state.controls; stage.cams = state.controls;
-  send('set', { name, value });
-  const w = widgets[name];
-  if (w && w !== from) w.show(value);
-}
-const widgets = {};
-
-function showControls(m) {
-  const box = $('controls'); box.replaceChildren(); for (const k of Object.keys(widgets)) delete widgets[k];
-  const engine = state.project?.kind === 'engine', free = m.mode === 'free', more = el('div');
-  state.controls = { ...Object.fromEntries(m.items.map((c) => [c.name, c.value])), __rpm: state.controls.__rpm }; stage.controls = state.controls; stage.cams = state.controls;
-  if (engine) {
-    const mk = (v, t) => { const b = el('button', { textContent: t }); b.setAttribute('aria-pressed', String((v === 'free') === free)); b.onclick = () => send('mode', { value: v }); return b; };
-    box.append(el('div', { className: 'mode' }, mk('dyno', 'Hold speed'), mk('free', 'Rev freely')));
-    if (free) {
-      const pedal = el('button', { id: 'pedal', textContent: 'Press and hold: accelerator' }), go = (v) => (e) => { e.preventDefault(); pedal.classList.toggle('down', !!v); setControl('throttle', v); };
-      pedal.onpointerdown = (e) => { pedal.setPointerCapture(e.pointerId); go(1)(e); }; pedal.onpointerup = go(0); pedal.onpointercancel = go(0); box.append(pedal);
-    }
-  }
-  const switches = el('div', { className: 'switches' }), moreSwitches = el('div', { className: 'switches' });
-  for (const c of m.items) {
-    if (c.name === 'rpm' && free) continue;
-    if (c.name === 'load' && !free) continue;
-    if (c.unit === 'switch') {
-      const b = el('button', { textContent: c.label }); const show = (v) => b.setAttribute('aria-pressed', String(v > 0.5)); show(c.value);
-      b.onclick = () => { const v = state.controls[c.name] > 0.5 ? 0 : 1; show(v); setControl(c.name, v, widgets[c.name]); }; widgets[c.name] = { show };
-      (c.group === 'more' ? moreSwitches : switches).append(b); continue;
-    }
-    const pct = c.unit === '%', id = `c-${c.name}`, k = pct ? 100 : c.scale || 1;
-    const r = el('input', { type: 'range', id, min: c.lo, max: c.hi, step: c.step }), n = el('input', { type: 'number', step: c.step * k, min: c.lo * k, max: c.hi * k });
-    n.setAttribute('aria-label', `${c.label}, exact value`);
-    const show = (v) => { r.value = v; if (document.activeElement !== n) n.value = +(v * k).toFixed(c.step * k < 0.05 ? 2 : c.step * k < 0.5 ? 1 : 0); r.style.setProperty('--fill', `${(100 * (v - c.lo)) / (c.hi - c.lo)}%`); };
-    show(c.value); widgets[c.name] = { show };
-    r.oninput = () => { show(+r.value); setControl(c.name, +r.value, widgets[c.name]); };
-    n.onchange = () => { const v = Math.max(c.lo, Math.min(c.hi, +n.value / k)); show(v); setControl(c.name, v, widgets[c.name]); };
-    const u = c.unit && c.unit !== '%' ? ` in ${c.unit}` : pct ? ' in %' : '';
-    (c.group === 'more' ? more : box).append(el('div', { className: 'ctl' }, el('label', { htmlFor: id, textContent: c.label + u }), n, r));
-  }
-  if (switches.children.length) box.append(switches);
-  if (moreSwitches.children.length) more.append(moreSwitches);
-  if (more.children.length) box.append(el('details', {}, el('summary', { textContent: 'Mixture, ignition and cams' }), more));
-}
-
-// --- notes -----------------------------------------------------------------------------------------
-let tune = null;
-function showNotes(p) {
-  const box = $('notes'); box.replaceChildren(); box.hidden = !p.notes?.length; clearTimeout(tune); tune = null;
-  if (box.hidden) return;
-  const keys = el('div', { className: 'keys' }), btn = {};
-  const play = (n) => { for (const b of Object.values(btn)) b.classList.remove('on'); btn[n]?.classList.add('on'); send('note', { name: n }); };
-  const stop = () => { for (const b of Object.values(btn)) b.classList.remove('on'); send('note', { name: null }); };
-  p.notes.forEach((n) => { const b = el('button', { textContent: n }); b.onclick = () => { clearTimeout(tune); tune = null; b.classList.contains('on') ? stop() : play(n); }; btn[n] = b; keys.append(b); });
-  const row = el('div', { className: 'row' });
-  if (p.score?.length) {
-    const t = el('button', { textContent: 'Play the tune' });
-    t.onclick = () => { let i = 0; const next = () => { if (i >= p.score.length) { stop(); tune = null; return; } const [n, d] = p.score[i++]; play(String(n)); tune = setTimeout(next, d * 1000); }; clearTimeout(tune); next(); };
-    row.append(t);
-  }
-  const s = el('button', { textContent: 'Stop blowing' }); s.onclick = () => { clearTimeout(tune); tune = null; stop(); }; row.append(s);
-  box.append(keys, row);
-}
-
-// --- how smooth is it? ---------------------------------------------------------------------------------
-const screenRate = { n: 0, t: 0, hz: 60 };
-function showRate(m) { // pictures per second of the graphs, against what the screen can show
-  const now = performance.now(), hz = (screenRate.n * 1000) / Math.max(now - screenRate.t, 1), box = $('fps'); if (screenRate.t && now - screenRate.t < 2000) screenRate.hz = hz; screenRate.n = 0; screenRate.t = now;
-  if (m.idle) { say(box, 'paused'); return; }
-  say(box, `graphs ${Math.round(m.fps)} per s`); box.classList.toggle('slow', m.fps < 45);
-  box.title = `${Math.round(m.fps)} new pictures of the graphs per second, ${m.ms.toFixed(1)} ms of work each, from ${Math.round(m.data)} sets of fresh data per second. No window can show more pictures than the screen: yours takes about ${Math.round(Math.max(screenRate.hz, m.fps))} per second.${m.chip ? '' : ' Drawn without a graphics chip.'}`;
-}
-
-// --- figures ----------------------------------------------------------------------------------------
-function showStatus(m) {
-  $('speed').textContent = state.paused ? 'paused' : state.project?.kind === 'field' ? '' : m.speed >= 1 ? `${m.speed.toFixed(1)}× real time` : `${Math.round(m.speed * 100)} % of real time`;
-  if (figs) say(figs.vacuum, m.floors > 0 ? 'Some cells came close to a vacuum and were limited.' : '');
-}
-// The figures are written with every picture, so the text nodes stay and only their content changes.
-let figs = null;
-const say = (node, t) => { if (node.last !== t) { node.last = t; node.textContent = t; } };
-function buildFigures() {
-  const row = (label, u) => { const n = el('span'), d = el('div', {}, el('dt', { textContent: label }), el('dd', {}, n, u ? ' ' : '', el('small', { textContent: u }))); return [n, d]; }, warn = (c) => el('p', { className: c });
-  const r = [row('Engine speed', 'rpm'), row('Torque', 'Nm'), row('Power', 'kW'), row('Volumetric efficiency', '%'), row('Peak pressure', 'bar'), row('Mean effective pressure', 'bar'), row('Ignition', '° before TDC'), row('Fuel per kWh', 'g')];
-  figs = { n: r.map((x) => x[0]), misfire: warn('warn'), knock: warn('warn'), vacuum: warn('quiet') };
-  $('figures').replaceChildren(el('dl', { className: 'figs' }, ...r.map((x) => x[1])), figs.misfire, figs.knock, figs.vacuum);
-}
-function showFigures(v) {
-  if (!figs) buildFigures();
-  const [rpm, torque, power, ve, pmax, bmep, spark, bsfc, misfires, knock] = v, n = figs.n, m = state.project?.meta; state.controls.__rpm = rpm;
-  say(n[0], num(Math.round(rpm))); say(n[1], num(torque)); say(n[2], num(power / 1000)); say(n[3], num(ve * 100)); say(n[4], num(pmax / 1e5)); say(n[5], num(bmep / 1e5)); say(n[6], num(spark)); say(n[7], bsfc == null ? 'n/a' : num(Math.round(bsfc)));
-  say(figs.misfire, misfires ? `${misfires} cylinder${misfires > 1 ? 's' : ''} misfiring` : ''); say(figs.knock, knock >= 1 ? 'Knocking: the end gas ignites by itself' : '');
-  if (m?.cylinders) scopes.firing((rpm / 60) * (m.rotors ? m.rotors : (m.cylinders * 360) / (m.period || 720)));
-}
-let levelText = null;
-function showLevel([dba, spl]) {
-  const mic = state.listen[0] === 'mic', v = mic ? dba : spl, box = $('level');
-  if (v !== v) return;
-  if (!box.firstChild) { levelText = el('span'); box.replaceChildren(levelText, el('small')); }
-  say(levelText, `${v.toFixed(1)} dB${mic ? '(A)' : ''}`); say(box.lastChild, mic ? 'at the microphone' : state.project?.kind === 'field' ? 'at the probe' : 'inside the pipe');
-}
-function showActions(p) {
-  const box = $('actions'), isField = p.kind === 'field', rec = el('button', { textContent: isField ? 'Save recordings' : 'Record' }); box.replaceChildren(rec);
-  rec.onclick = () => { $('rec-files').replaceChildren(); $('rec-status').textContent = isField ? 'What the probes have recorded since the start:' : ''; $('dlg-record').showModal(); if (isField) send('field', { op: 'save' }); };
-  $('rec-title').textContent = rec.textContent;
-  for (const e of document.querySelectorAll('.not-field')) e.hidden = isField;
-  if (p.kind === 'engine') { const s = el('button', { textContent: 'Power curve' }); s.onclick = () => { $('dlg-sweep').showModal(); showSweep(); }; box.append(s); }
-}
-
-// --- probe menu ---------------------------------------------------------------------------------------
-function probeMenu(h) {
-  const m = $('probe-menu');
-  if (!h) { m.hidden = true; return; }
-  const p = state.project, where = h.field ? h.label : h.pipe ? `${h.pipe}, ${Math.round(h.x * 1000)} mm` : h.node, s = el('select');
-  s.setAttribute('aria-label', 'Quantity');
-  const skip = h.pipe || h.field ? [] : ['velocity', 'mach', 'mass_flow', 'total_pressure', 'dynamic_pressure', 'reynolds'];
-  for (const q of p.quantities) if (!skip.includes(q)) s.append(new Option(scopes.name(q), q));
-  const add = el('button', { className: 'primary', textContent: 'Add probe' }), no = el('button', { type: 'button', textContent: 'Cancel' });
-  no.onclick = () => { m.hidden = true; };
-  m.onsubmit = (e) => { e.preventDefault(); send('probe_add', h.field ? { x: h.x, y: h.y, quantity: s.value } : h.pipe ? { pipe: h.pipe, x: h.x, quantity: s.value } : { node: h.node, quantity: s.value }); m.hidden = true; };
-  m.replaceChildren(el('b', { textContent: where }), s, el('div', { className: 'row' }, add, no));
-  m.hidden = false; const v = $('stage').getBoundingClientRect();
-  m.style.left = `${Math.min(h.mx + 10, v.width - 226)}px`; m.style.top = `${Math.max(8, Math.min(h.my + 10, v.height - 126))}px`; s.focus();
-}
-
-// --- jobs ---------------------------------------------------------------------------------------------
-function showJob(m) {
-  const run = m.state === 'running', bar = $('rec-progress'); bar.hidden = !run; if (run) bar.value = m.progress;
-  for (const b of document.querySelectorAll('.job-cancel')) b.hidden = !run;
-  $('rec-start').disabled = $('sw-start').disabled = run;
-  const text = run ? m.text : m.state === 'done' ? (m.what === 'render' ? 'Finished.' : 'Finished.') : m.state === 'failed' ? `Stopped: ${m.text}` : 'Stopped.';
-  if (state.project?.kind !== 'field') { $('rec-status').textContent = text; $('sw-status').textContent = text; }
-  if (m.files) $('rec-files').replaceChildren(...m.files.map((f) => { const a = el('a', { href: `${f.url}?download`, textContent: 'Save', download: f.name }), d = el('div', {}, el('span', { textContent: f.label + (f.dba ? `, ${f.dba} dB(A)` : '') }), a); if (f.name.endsWith('.wav')) d.append(el('audio', { controls: true, src: f.url })); return d; }));
-}
-function showSweep() {
-  drawSweep($('sweep'), state.sweeps);
-  const run = [...(state.sweeps.at(-1) || [])].sort((a, b) => a.rpm - b.rpm);
-  if (!run.length) return;
-  const t = el('table', {}, el('thead', {}, el('tr', {}, ...['Speed, rpm', 'Torque, Nm', 'Power, kW', 'Vol. efficiency, %', 'Noise, dB(A)'].map((h) => el('th', { textContent: h, scope: 'col' })))), el('tbody', {}, ...run.map((p) => el('tr', {}, ...[num(p.rpm), num(p.torque), num(p.power / 1000), num(p.ve * 100), num(p.dba)].map((v) => el('td', { textContent: v }))))));
-  $('sweep-table').replaceChildren(t);
-}
-
-// --- sound ----------------------------------------------------------------------------------------------
-async function toggleSound() {
-  const b = $('btn-listen');
-  if (state.sound) { state.sound = false; await state.ctx.suspend(); }
-  else {
-    try {
-      if (!state.ctx) {
-        state.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-        await state.ctx.audioWorklet.addModule('/static/player.js');
-        state.player = new AudioWorkletNode(state.ctx, 'player', { outputChannelCount: [2] });
-        state.vol = new GainNode(state.ctx, { gain: volume() }); state.player.connect(state.vol).connect(state.ctx.destination);
-      }
-      state.player.port.postMessage('flush'); await state.ctx.resume(); state.sound = true;
-    } catch (e) { toast(`Sound could not be started: ${e.message}`); }
-  }
-  b.setAttribute('aria-pressed', state.sound); b.textContent = state.sound ? 'Turn sound off' : 'Turn sound on';
-}
-const volume = () => (+$('volume').value / 100) ** 2;
-
-function toast(t, sticky) { const e = $('toast'); e.hidden = !t; e.textContent = t ? t[0].toUpperCase() + t.slice(1) : ''; clearTimeout(e.timer); if (t && !sticky) e.timer = setTimeout(() => { e.hidden = true; }, 9000); }
-
-// --- wiring -----------------------------------------------------------------------------------------------
-$('btn-listen').onclick = toggleSound;
-$('volume').oninput = () => { $('volume').style.setProperty('--fill', `${$('volume').value}%`); if (state.vol) state.vol.gain.setTargetAtTime(volume(), state.ctx.currentTime, 0.02); };
-$('volume').style.setProperty('--fill', '70%');
-$('listen').onchange = (e) => { const [k, i] = e.target.value.split('|'); send('listen', { kind: k, id: k === 'mic' ? +i : i }); };
-$('btn-pause').onclick = () => send('pause', { value: !state.paused });
-$('btn-restart').onclick = () => send('restart');
-$('detail').onchange = (e) => send('detail', { rate: e.target.value });
-$('btn-freeze').onclick = (e) => { state.frozen = !state.frozen; e.target.setAttribute('aria-pressed', state.frozen); };
-$('colour-by').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; for (const x of $('colour-by').children) x.setAttribute('aria-checked', String(x === b)); stage.by = b.dataset.q; if (stage.cap) stage.drawLegend(); };
-$('colour-by').onkeydown = (e) => { const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!k) return; const b = [...$('colour-by').children], i = (b.indexOf(document.activeElement) + k + b.length) % b.length; b[i].focus(); b[i].click(); };
-$('toast').onclick = () => toast(null);
-$('btn-library').onclick = () => {
-  const box = $('library'); box.replaceChildren();
-  for (const [kind, title] of [['engine', 'Engines'], ['other', 'Instruments and gas experiments'], ['field', 'Two-dimensional flow']]) {
-    const items = state.presets.filter((p) => p.kind === kind); if (!items.length) continue;
-    box.append(el('h3', { textContent: title }), el('ul', {}, ...items.map((p) => { const b = el('button', { type: 'button', textContent: p.name }); b.onclick = () => send('load', { source: p.id }); return el('li', {}, b); })));
-  }
-  $('dlg-library').showModal();
+const on = {
+  library: (m) => setLibrary(m.library || m), presets: (m) => { state.presets = m.items; }, model: (m) => { if (waiting && !m.edit) return; doc.load(m.model, { source: m.source, saved: m.saved, edit: m.edit }); textView.done(); }, saved: (m) => { doc.markSaved(m.name); toast(`Saved as ${m.name}.`); },
+  busy: (m) => { $('busy').hidden = false; say($('busy'), m.text); }, ready: () => { $('busy').hidden = true; textView.done(); sound.flush(); }, project: openProject, text: (m) => textView.set(m.text), bound: (m) => { live.bind(m); bench.redraw(); },
+  hint: (m) => note('info', m.text), error: (m) => { $('busy').hidden = true; if (m.code === 'exists') { ask2('Replace the project?', `There is already a project called ${m.name}.`, 'Replace', () => save(m.name, true)); return; } if (!textView.fail(m.text)) note('error', m.text); }, problems: (m) => { state.problems = m.items; bench.notes = new Map(); for (const p of [...m.items].reverse()) if (p.id) bench.notes.set(p.id, worse(bench.notes.get(p.id), p.level)); bench.redraw('mid'); inspector.setProblems(m.items); showMessages(); },
+  probes: (m) => { state.probes = m.items; if (isField()) { if (field) field.probes = m.items; } else { bench.probes = m.items; const keepOf = new Map(doc.model.probes.map((p) => [p.id, p])); doc.model.probes = m.items.map((p) => { const o = keepOf.get(p.id) || {}; return { ...o, id: p.id, ...(p.pipe ? { pipe: p.pipe, x: p.x } : { part: p.part || p.node }), quantity: p.quantity, label: p.label }; }); doc.touch(); bench.redraw('top'); } scopes.gases = state.project?.gases; scopes.setProbes(m.items, state.project?.quantities || [], state.listen); fillListen(); },
+  controls: (m) => controls.show(m, !!state.project?.engine), listen: (m) => { state.listen = [m.kind, m.id]; scopes.setListen(state.listen); fillListen(); sound.flush(); }, paused: (m) => { state.paused = m.value; scopes.pause(m.value); setPause(); }, status: (m) => { state.speed = m.speed; state.floors = m.floors; if (m.cells) state.cells = m.cells; showState(); },
+  job: (m) => jobs.onJob(m), sweep: (m) => jobs.onSweep(m), field: (m) => field?.info(m), projects: (m) => { state.saved = m.items.map((p) => p.name); state.onProjects?.(m); state.onProjects = null; },
 };
-$('btn-edit').onclick = () => $('dlg-edit').showModal();
-$('edit-apply').onclick = () => { $('edit-error').textContent = ''; state.applying = true; send('apply', { text: $('yaml').value }); };
-$('edit-save').onclick = () => { const a = el('a', { href: URL.createObjectURL(new Blob([$('yaml').value], { type: 'text/yaml' })), download: `${(state.project?.name || 'gascoustic').replace(/[^\w.-]+/g, '_').toLowerCase()}.yaml` }); a.click(); URL.revokeObjectURL(a.href); };
-$('yaml').onkeydown = (e) => { if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const t = e.target; t.setRangeText('  ', t.selectionStart, t.selectionEnd, 'end'); } };
-$('rec-start').onclick = () => { $('rec-files').replaceChildren(); send('render', { seconds: +$('rec-seconds').value, rate: +$('rec-rate').value, rpm_from: $('rec-a').value || null, rpm_to: $('rec-b').value || null }); };
-$('sw-start').onclick = () => send('sweep', { start: +$('sw-a').value, stop: +$('sw-b').value, step: +$('sw-s').value });
-for (const b of document.querySelectorAll('.job-cancel')) b.onclick = () => send('cancel');
-for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => { if (state.paused && state.project?.kind !== 'field' && !$('rec-start').disabled && ['dlg-record', 'dlg-sweep'].includes(d.id)) send('pause', { value: false }); });
-document.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, textarea, select, dialog')) return;
-  if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); $('btn-pause').click(); }
-  if (e.key === 'ArrowUp' && $('pedal') && !e.repeat) { e.preventDefault(); $('pedal').classList.add('down'); setControl('throttle', 1); }
-  if (e.key === 'Escape') $('probe-menu').hidden = true;
-});
-document.addEventListener('keyup', (e) => { if (e.key === 'ArrowUp' && $('pedal')) { $('pedal').classList.remove('down'); setControl('throttle', 0); } });
+const taps = {}; // for the tools: api.on(type, handler)
+function onJson(m) { state.heard = true; on[m.type]?.(m); for (const f of taps[m.type] || []) f(m); }
+const worse = (a, b) => (a === 'error' || b === 'error' ? 'error' : a === 'warning' || b === 'warning' ? 'warning' : b);
 
-// slow motion: the slider runs from "one cycle in 30 s" to "one cycle in 0.5 s"
-const cycleTime = () => 30 * (0.5 / 30) ** (+$('strobe').value / 100);
-if (matchMedia('(prefers-reduced-motion: reduce)').matches) { state.frozen = true; $('btn-freeze').setAttribute('aria-pressed', 'true'); }
-let last = performance.now(), touched = true, drawn = 0;
-for (const k of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'resize']) window.addEventListener(k, () => { touched = true; }, { passive: true, capture: true });
-function frame(now) {
-  requestAnimationFrame(frame); screenRate.n++;
-  const dt = Math.min((now - last) / 1000, 0.1); last = now;
-  if (field?.active) { field.draw(); return; }
-  const c = stage.cap; if (!stage.project) return;
-  if (c && !state.frozen && !state.scrub && !$('dlg-edit').open) stage.phase = (stage.phase + dt / cycleTime()) % 1;
-  // The machine view only shows colours and may be slow; the graphs have a thread of their own.
-  if (!touched && !state.scrub && now - drawn < (state.frozen ? 500 : 60)) return;
-  stage.draw(); touched = false; drawn = now;
-  if (c) { const r = cycleTime() / (c.frames / c.rate); say($('strobe-out'), `1 : ${r >= 10 ? Math.round(r) : num(r)}`); $('strobe').style.setProperty('--fill', `${$('strobe').value}%`); }
+// --- project ----------------------------------------------------------------------------------------------------------
+function openProject(p) {
+  p.engine ??= p.kind === 'engine'; const fresh = !state.project || state.project.kind !== p.kind || state.project.name !== p.name, kindChange = state.project?.kind !== p.kind || state.project?.engine !== p.engine; state.project = p; state.listen = p.listen || ['mic', 0]; state.cells = p.cells; const f = p.kind === 'field';
+  document.body.dataset.kind = p.kind; $('bench').hidden = f; $('fieldview').hidden = !f; bench.off = f; live.gases = p.gases || []; if (p.ambient) live.ambient = p.ambient; if (fresh || kindChange) { scopes.clear(); scopes.setMode(f ? 'field' : p.engine ? 'crank' : 'time'); } if (!p.engine) { figures.hide(); state.rpm = null; }
+  if (f) { field ||= new FieldView($('field'), $('field-legend'), $('field-tools'), $('field-tip'), send2, (h) => { if (h) send('probe_add', { x: h.x, y: h.y, quantity: 'pressure' }); }); field.open(p); doc.model.name = p.name; doc.model.description = p.description; title(); inspector.root.replaceChildren(el('div', { className: 'insp' }, el('header', {}, el('div', {}, el('h2', { textContent: p.name }), el('p', { textContent: p.description || '' }))), el('section', {}, el('p', { className: 'quiet', textContent: 'A flow experiment in two dimensions. Its tools are above the picture; everything else is in its description.' }), Object.assign(el('button', { type: 'button', textContent: 'Edit description' }), { onclick: openText })))); }
+  else { field?.close(); if (fresh) inspector.open(); } library.root.classList.toggle('off', f); controls.showNotes(p); fillListen(); const d = $('detail'); d.replaceChildren(el('option', { value: 'auto', textContent: `Automatic (${(p.rate || 0) / 1000} kHz)` }), ...[12, 16, 24, 32, 48, 64, 96].map((k) => el('option', { value: k * 1000, textContent: `${k} kHz grid` }))); d.value = p.detail ?? 'auto'; d.parentElement.hidden = f; showState(); state.text = p.text;
 }
-document.fonts.load(`500 14px ${FONT}`).finally(() => requestAnimationFrame(frame));
-window.addEventListener('resize', () => { if (stage.cap) stage.drawLegend(); showSweep(); });
-connect();
-export { QUANTITY };
+function fillListen() { controls.sources(state.project?.mics || [], state.probes, state.listen); const i = state.probes.findIndex((q) => q.id === state.listen[1]); say($('spec-title'), state.listen[0] === 'probe' ? `Spectrum at probe ${i + 1}` : 'Spectrum at the microphone'); }
+function title() { const m = doc.modified && !isField(); $('title').replaceChildren(doc.model.name || 'Untitled', m ? el('small', { textContent: 'not saved' }) : ''); document.title = `${m ? '* ' : ''}${doc.model.name || 'Untitled'} – Gascoustic`; }
+function emptyBoard() {
+  const e = $('start'), none = !Object.keys(doc.model.parts).length && !Object.keys(doc.model.pipes).length && !doc.model.comments.length; if (e.hidden === !none) return; e.hidden = !none; if (!none) return;
+  const b = (t, run, main) => Object.assign(el('button', { type: 'button', className: main ? 'primary' : '', textContent: t }), { onclick: run }); e.replaceChildren(el('h2', { textContent: 'An empty workbench' }), el('p', { textContent: 'Drag parts from the left onto this board and connect their rings. Or start from something that already runs:' }), el('div', { className: 'row' }, b('New engine…', newEngine, true), b('Open an example…', openExample), b('First steps', guide)));
+}
+
+// --- probes ---------------------------------------------------------------------------------------------------------------
+const place = (p, s) => { delete p.pipe; delete p.part; delete p.x; if (s.pipe) { p.pipe = s.pipe; p.x = +s.length.toFixed(6); } else p.part = s.part; };
+function addProbe(s, quantity = 'pressure') { let k = 1; while (doc.model.probes.some((p) => p.id === `p${k}`)) k++; const id = `p${k}`, label = s.pipe ? `${doc.name(s.pipe)}, ${Math.round(s.length * 1000)} mm` : doc.name(s.part); doc.edit('Add probe', (m) => { const p = { id, quantity, label }; place(p, s); m.probes.push(p); }, { drawing: true, sent: true }); send('probe_add', { id, label, quantity, ...(s.pipe ? { pipe: s.pipe, x: s.length } : { part: s.part }) }); bottom.open('scopes'); }
+function removeProbe(id) { doc.edit('Remove probe', (m) => { m.probes = m.probes.filter((p) => p.id !== id); }, { drawing: true, sent: true }); send('probe_remove', { id }); }
+function renameProbe(p) { const i = el('input', { type: 'text', value: p.label }); dialog('Rename probe', el('div', {}, i), { className: 'small', buttons: [['Cancel', (c) => c()], ['Rename', (c) => { c(); doc.edit('Rename probe', (m) => { const q = m.probes.find((x) => x.id === p.id); if (q) q.label = i.value.trim() || q.label; }, { drawing: true }); flush(); }, true]] }); i.select(); }
+function asProbe(id) { // the part "Probe" of the library becomes a numbered probe where it was dropped
+  const h = doc.hostOf(id), p = doc.model.parts[id], s = h?.host.pipe ? (() => { const f = doc.share(h.host.pipe, h.host.place); return { pipe: h.host.pipe, length: f * doc.lengthOf(h.host.pipe) }; })() : h ? { part: h.host.part } : null, was = p.quantity || 'pressure'; doc.undoStack.pop(); doc.model.links = doc.model.links.filter((l) => !l.some((r) => nameIn(r) === id)); delete doc.model.parts[id]; doc.touch(); bench.select([]); waiting = null; if (s) addProbe(s, was); else { toast('Drop the probe on a pipe or a part, there it can measure.'); setTool('probe'); } bench.prune();
+}
+function showTip(h, e) {
+  const t = $('tip'); if (!h || bench.act || bench.tool === 'probe' || (h.type !== 'pipe' && h.type !== 'part' && h.type !== 'port')) { t.hidden = true; clearTimeout(showTip.t); return; } const key = `${h.id}|${h.port || ''}`, put = () => {
+    const id = h.id, r = live.read(id, h.f ?? 0), lines = [el('b', { textContent: doc.name(id) })]; if (h.type === 'port') { const q = doc.port(id, h.port); lines.push(el('div', { textContent: q?.label || h.port })); if (!doc.taken(id, h.port).length || q?.many) lines.push(el('div', { className: 'quiet', textContent: 'Drag to connect' })); }
+    else { lines[0].append(h.type === 'pipe' ? `, ${Math.round(h.f * doc.lengthOf(id) * 1000)} mm` : doc.name(id) === id ? '' : ` (${id})`); if (r) { lines.push(el('div', { textContent: `${r.p > 6e5 ? `${num(r.p / 1e5)} bar` : `${num(r.p / 1000)} kPa`}, ${num(r.T - 273.15)} °C${r.u != null ? `, ${num(r.u)} m/s` : ''}` })); } const p = state.problems.find((q) => q.id === id); if (p) lines.push(el('div', { className: p.level === 'error' ? 'bad' : '', textContent: p.text })); }
+    t.replaceChildren(...lines); t.hidden = false; const b = $('bench').getBoundingClientRect(); t.style.left = `${Math.min(e.clientX - b.left + 15, b.width - t.offsetWidth - 6)}px`; t.style.top = `${Math.max(4, Math.min(e.clientY - b.top + 16, b.height - t.offsetHeight - 6))}px`; };
+  clearTimeout(showTip.t); if (!t.hidden && showTip.key === key) put(); else { t.hidden = true; showTip.t = setTimeout(() => { showTip.key = key; if (!bench.act) put(); }, 380); }
+}
+
+// --- messages, status -------------------------------------------------------------------------------------------------------
+function note(level, text) { toast(text); state.log.unshift({ level, text, t: new Date() }); state.log.length = Math.min(state.log.length, 60); showMessages(); }
+function showMessages() {
+  const n = state.problems.filter((p) => p.level !== 'info').length, bad = state.problems.some((p) => p.level === 'error'); msgTab.replaceChildren('Messages', n ? el('span', { className: `count${bad ? ' error' : ''}`, textContent: n }) : ''); const mark = { error: '!', warning: '▲', info: 'i' };
+  const rows = [...state.problems].sort((a, b) => 'ewi'.indexOf(a.level[0]) - 'ewi'.indexOf(b.level[0])).map((p) => { const b = el('button', { type: 'button', className: `msg ${p.level}`, disabled: !p.id }, el('span', { className: 'dot', textContent: mark[p.level] || 'i' }), el('b', { textContent: p.id ? doc.name(p.id) : 'Model' }), el('span', { textContent: p.text })); b.onclick = () => { bench.select([p.id]); bench.show(p.id); right.open('props'); inspector.focus(p.key); }; return b; });
+  $('messages').replaceChildren(...rows, ...state.log.map((l) => el('div', { className: `msg ${l.level}` }, el('span', { className: 'dot', textContent: mark[l.level] || 'i' }), el('time', { textContent: l.t.toLocaleTimeString() }), el('span', { textContent: l.text }))), rows.length + state.log.length ? '' : el('p', { className: 'none quiet', textContent: 'No problems.' })); say($('st-msg'), n ? `${n} message${n > 1 ? 's' : ''}` : 'No problems'); $('st-msg').classList.toggle('bad', bad);
+}
+const screen = { n: 0, t: 0, hz: 60 };
+function showRate(m) { // pictures per second of the graphs, against what the screen can show
+  const now = performance.now(), hz = (screen.n * 1000) / Math.max(now - screen.t, 1), box = $('fps'); if (screen.t && now - screen.t < 2000) screen.hz = hz; screen.n = 0; screen.t = now; if (m.idle) { say(box, 'graphs paused'); return; }
+  say(box, `graphs ${Math.round(m.fps)} per s`); box.classList.toggle('slow', m.fps < 45); box.tipText = [`${Math.round(m.fps)} new pictures of the graphs per second`, `${m.ms.toFixed(1)} ms of work each, from ${Math.round(m.data)} sets of fresh data per second. No window can show more pictures than the screen: yours takes about ${Math.round(Math.max(screen.hz, m.fps))}.${m.chip ? '' : ' Drawn without a graphics chip.'}`];
+}
+function showState() { const s = state.speed; say($('st-run'), state.paused ? 'Paused' : s == null || isField() ? 'Running' : 'Running'); say($('st-speed'), state.paused || s == null || isField() ? '' : s >= 1 ? `${s.toFixed(1)}× real time` : `${Math.round(s * 100)} % of real time`); say($('st-cells'), state.cells ? `${num(state.cells)} cells` : ''); }
+function count() { const n = bench.sel.size; say($('st-sel'), n > 1 ? `${n} selected` : ''); for (const b of [tools.rotate, tools.flip, tools.trash]) if (b) b.disabled = !n; if (tools.undo) { tools.undo.disabled = !doc.undoStack.length; tools.redo.disabled = !doc.redoStack.length; tools.undo.tipText[0] = doc.undoStack.length ? `Undo: ${doc.undoStack.at(-1).why}` : 'Undo'; } }
+function showLevel([dba, spl]) { const mic = state.listen[0] === 'mic', v = mic ? dba : spl; if (v === v) say(sound.out, `${v.toFixed(1)} dB${mic ? '(A)' : ''}`); }
+function saveGraphs(m, items) { const name = (id) => { const p = items.find((q) => q.id === id); return `${p.label} ${p.quantity}`.replace(/[",;\n]/g, ' '); }, head = [m.crank ? 'crank_deg' : 'time_ms', ...m.ids.map((id, i) => `${name(id)} [${m.units[i]}]`)]; download('graphs.csv', `${head.join(',')}\n${m.x.map((x, i) => [x, ...m.cols.map((c) => c[i])].map((v) => (v === v && v != null ? +v.toPrecision(7) : '')).join(',')).join('\n')}\n`, 'text/csv'); }
+
+// --- commands -----------------------------------------------------------------------------------------------------------------
+const tools = {}; function setTool(t) { bench.tool = t; bench.hover = null; bench.redraw('top'); for (const k of ['select', 'connect', 'probe', 'note']) tools[k]?.setAttribute('aria-pressed', String(k === t)); bench.cursor(null); say($('hint'), { connect: 'Drag from one part to another. Escape ends connecting.', probe: 'Click a pipe or a part to measure there. Escape ends it.', note: 'Click where the note should stand.' }[t] || ''); }
+const leave = (run) => { if (doc.modified && !isField()) ask2('Leave this model?', `${doc.model.name} has changes that are not saved. Undo cannot bring them back after opening something else.`, 'Go on without saving', run); else run(); };
+const newEngine = () => leave(() => wizard(send2, parse)), openExample = () => examples(state.presets, (id) => leave(() => send('load', { source: id })));
+const openProjects = () => { state.onProjects = (m) => projects(m.items, m.folder, (s) => leave(() => send('load', { source: s })), openFile); send('projects'); };
+function openFile() { const i = el('input', { type: 'file', accept: '.yaml,.yml,.json,.txt' }); i.onchange = async () => { const f = i.files[0]; if (f) { const t = await f.text(); leave(() => send('open_text', { text: t, name: f.name.replace(/\.\w+$/, '') })); } }; i.click(); }
+const save = (name, overwrite) => { flush(); send('save', { name, overwrite: !!overwrite }); }, saveNow = () => { if (doc.saved) save(doc.saved, true); else saveNew(); }, saveNew = () => { state.onProjects = (m) => saveAs(doc.saved || doc.model.name, save, m.items.map((p) => p.name)); send('projects'); };
+function openText() { flush(); textView.open(doc.model.name, state.project?.text || ''); send('text'); }
+const run = (fn) => () => { send('pause', { value: true }); fn(state.project, () => send('pause', { value: false })); };
+const setPause = () => { tools.pause?.replaceWith((tools.pause = button(state.paused ? 'play' : 'pause', state.paused ? 'Continue' : 'Pause', () => send('pause', { value: !state.paused }), { text: state.paused ? 'Continue' : 'Pause', keys: 'Space' }))); showState(); };
+const exportPicture = () => { const c = document.createElement('canvas'), k = 2, old = { v: { ...bench.view }, d: bench.d, w: bench.w, h: bench.h }, b = doc.bounds(); if (!b) return; const [x0, y0, x1, y1] = b, m = 40; const z = Math.min(2.5, 3600 / (x1 - x0 + 2 * m)); c.width = (x1 - x0 + 2 * m) * z; c.height = (y1 - y0 + 2 * m) * z; const mine = [bench.low, bench.mid, bench.sel]; bench.low = document.createElement('canvas'); bench.mid = document.createElement('canvas'); for (const l of [bench.low, bench.mid]) { l.width = c.width; l.height = c.height; } Object.assign(bench, { d: 1, w: c.width, h: c.height, view: { x: x0 - m, y: y0 - m, k: z } }); live.step(); bench.drawLow(); bench.drawMid(); const g = c.getContext('2d'); g.drawImage(bench.low, 0, 0); g.drawImage(bench.mid, 0, 0); [bench.low, bench.mid] = mine; Object.assign(bench, { d: old.d, w: old.w, h: old.h, view: old.v }); bench.redraw(); void k; c.toBlob((q) => download(`${(doc.model.name || 'drawing').replace(/[^\w.-]+/g, '_')}.png`, q)); };
+const savePart = () => { const i = el('input', { type: 'text', value: '' }), s = el('input', { type: 'text' }); dialog('Save as own part', el('div', {}, el('p', { className: 'quiet', textContent: 'The selected parts and the pipes between them appear in the list on the left, under “My own parts”, in every model.' }), el('label', { className: 'field' }, el('span', { textContent: 'Name' }), i), el('label', { className: 'field' }, el('span', { textContent: 'What it is (shown as a tip)' }), s)), { className: 'small', buttons: [['Cancel', (c) => c()], ['Save', (c) => { if (!i.value.trim()) return; library.save(i.value.trim(), s.value.trim()); left.open('parts'); c(); toast(`“${i.value.trim()}” is now in the list of parts.`); }, true]] }); i.focus(); };
+const panel = (k) => { const s = $('shell'), off = s.classList.toggle(`no-${k}`); keep(`hide.${k}`, off); }, shown = (k) => !$('shell').classList.contains(`no-${k}`), find = () => { if (!shown('left')) panel('left'); left.open('parts'); library.find.focus(); library.find.select(); };
+const has = () => bench.sel.size > 0, some = () => bench.parts().length > 1, colour = (k) => { live.by = k; keep('colour', k); for (const b of $('colour-by').children) b.setAttribute('aria-checked', String(b.dataset.q === k)); bench.redraw('low'); legendLater(true); };
+
+function partMenu(x, y, h, at) { // what one can do with the thing under the pointer
+  const id = h?.id, P = doc.model.parts[id], Q = doc.model.pipes[id], E = (label, keys, run2, off) => ({ label, keys, run: run2, off }); if (bench.off) return;
+  const common = [E('Cut', 'Ctrl+X', () => bench.cut()), E('Copy', 'Ctrl+C', () => bench.copy()), E('Duplicate', 'Ctrl+D', () => bench.duplicate()), E('Delete', 'Del', () => bench.remove())];
+  const into = (type, title2) => ({ label: title2, run: () => { let n; doc.edit(`Insert ${title2.toLowerCase()}`, (m) => { const [px, py] = [h.x, h.y]; n = doc.add(type, [Math.round(px), Math.round(py)]); const r = doc.route(id), t = r && (() => { const i = Math.max(1, r.s.findIndex((s) => s >= h.f * r.length)), dx = r.x[i] - r.x[i - 1], dy = r.y[i] - r.y[i - 1]; return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 0 : 180) : dy > 0 ? 90 : 270; })(); if (t && type !== 'junction') m.parts[n].turn = t; bench.splice(m, id, h.f, n, type === 'junction' ? ['port', 'port'] : ['in', 'out']); }); bench.select([n]); } });
+  contextMenu(x, y, P ? [E('Settings', 'Enter', () => { right.open('props'); inspector.focus(); }), '-', E('Rotate right', 'R', () => bench.turn(90)), E('Mirror', 'F', () => bench.mirror()), { label: 'Align', off: !some(), items: alignItems }, E('Disconnect', '', () => bench.detach()), '-', ...common, '-', E('Measure here', '', () => addProbe({ part: id }), !doc.type(id).signals?.length), E('Save as own part…', '', savePart)]
+    : Q ? [E('Settings', 'Enter', () => { right.open('props'); inspector.focus('length'); }), '-', E('Add bend here', '', () => bench.addBend(id, ...at)), E('Straighten', '', () => doc.edit('Straighten pipe', (m) => { delete m.pipes[id].via; }), !Q.via?.length), E('Swap ends', '', () => { doc.edit('Swap ends', (m) => { const p = m.pipes[id]; [p.from, p.to] = [p.to, p.from]; p.via?.reverse(); }); inspector.open(); }), { label: 'Insert here', items: [into('junction', 'Junction'), into('throttle', 'Throttle'), into('flap', 'Flap'), into('orifice', 'Restrictor'), into('catalyst', 'Catalytic converter'), into('absorber', 'Absorption muffler'), into('chamber_muffler', 'Chamber muffler'), into('resonator', 'Helmholtz resonator'), into('cooler', 'Intercooler')] }, '-', E('Measure here', '', () => addProbe({ pipe: id, length: h.f * doc.lengthOf(id) })), '-', ...common]
+      : h ? [E('Delete', 'Del', () => bench.remove())] : [E('Paste here', 'Ctrl+V', () => bench.paste(bench.clip, at), !bench.clip), E('Add a note', 'N', () => bench.addNote(...at)), E('Select all', 'Ctrl+A', () => bench.all()), '-', E('Show everything', '0', () => bench.fit()), E('Model settings', '', () => { right.open('props'); })]);
+}
+const alignItems = [['left', 'Left edges'], ['middleX', 'Centres, vertically above each other'], ['right', 'Right edges'], null, ['top', 'Top edges'], ['middleY', 'Centres, side by side'], ['bottom', 'Bottom edges'], null, ['spaceH', 'Equal gaps, horizontally'], ['spaceV', 'Equal gaps, vertically']].map((a) => (a ? { label: a[1], run: () => bench.align(a[0]) } : '-'));
+const eng = () => !!state.project?.engine, menus = [
+  ['File', [{ label: 'New engine…', run: newEngine, help: 'A complete engine from a few numbers' }, { label: 'New empty workbench', run: () => leave(() => send('new')) }, '-', { label: 'Open example…', run: openExample }, { label: 'Open project…', keys: 'Ctrl+O', run: openProjects }, { label: 'Open file…', run: openFile }, '-', { label: 'Save', keys: 'Ctrl+S', run: saveNow, off: isField }, { label: 'Save as…', run: saveNew, off: isField }, '-', { label: 'Description as text…', keys: 'Ctrl+E', run: openText }, { label: 'Export picture of the drawing', run: exportPicture, off: isField }]],
+  ['Edit', [{ label: () => (doc.undoStack.length ? `Undo: ${doc.undoStack.at(-1).why}` : 'Undo'), keys: 'Ctrl+Z', run: () => doc.undo(), off: () => !doc.undoStack.length }, { label: () => (doc.redoStack.length ? `Redo: ${doc.redoStack.at(-1).why}` : 'Redo'), keys: 'Ctrl+Y', run: () => doc.redo(), off: () => !doc.redoStack.length }, '-', { label: 'Cut', keys: 'Ctrl+X', run: () => bench.cut(), off: () => !has() }, { label: 'Copy', keys: 'Ctrl+C', run: () => bench.copy(), off: () => !has() }, { label: 'Paste', keys: 'Ctrl+V', run: () => bench.paste(), off: () => !bench.clip }, { label: 'Duplicate', keys: 'Ctrl+D', run: () => bench.duplicate(), off: () => !has() }, { label: 'Delete', keys: 'Del', run: () => bench.remove(), off: () => !has() }, { label: 'Select all', keys: 'Ctrl+A', run: () => bench.all() }, '-', { label: 'Rotate right', keys: 'R', run: () => bench.turn(90), off: () => !has() }, { label: 'Rotate left', keys: 'Shift+R', run: () => bench.turn(-90), off: () => !has() }, { label: 'Mirror', keys: 'F', run: () => bench.mirror(), off: () => !has() }, { label: 'Align', items: alignItems, off: () => !some() }, { label: 'Disconnect', run: () => bench.detach(), off: () => !has() }, '-', { label: 'Save as own part…', run: savePart, off: () => !bench.parts().length }, { label: 'Find a part…', keys: 'Ctrl+F', run: find }]],
+  ['View', [{ label: 'Show everything', keys: '0', run: () => bench.fit() }, { label: 'Zoom to selection', run: () => bench.fit(new Set(bench.picked())), off: () => !has() }, { label: 'Actual size', keys: '1', run: () => bench.zoom(1 / bench.view.k) }, { label: 'Zoom in', keys: '+', run: () => bench.zoom(1.25) }, { label: 'Zoom out', keys: '−', run: () => bench.zoom(0.8) }, '-', { label: 'Colour shows', items: VIEWS.map(([k, t]) => ({ label: t, on: () => live.by === k, run: () => colour(k) })) }, { label: 'Gas in colour', on: () => live.shown, run: () => { live.shown = !live.shown; bench.redraw('low'); } }, { label: 'Values at the probes', on: () => bench.readouts !== false, run: () => { bench.readouts = bench.readouts === false; bench.redraw('top'); } }, { label: 'Names', items: [['auto', 'Of large parts'], ['all', 'Of everything'], ['none', 'None']].map(([k, t]) => ({ label: t, on: () => bench.names === k, run: () => { bench.names = k; keep('names', k); bench.redraw('mid'); } })) }, '-', { label: 'Parts and model', on: () => shown('left'), run: () => panel('left') }, { label: 'Settings and controls', on: () => shown('right'), run: () => panel('right') }, { label: 'Graphs and messages', keys: 'F9', on: () => shown('bottom'), run: () => panel('bottom') }]],
+  ['Simulation', [{ label: () => (state.paused ? 'Continue' : 'Pause'), keys: 'Space', run: () => send('pause', { value: !state.paused }) }, { label: 'Start again', keys: 'Ctrl+Enter', run: () => { flush(); send('restart'); } }, '-', { label: 'Hold speed', on: () => eng() && !controls.free, off: () => !eng(), run: () => send('mode', { value: 'dyno' }) }, { label: 'Rev freely', on: () => eng() && controls.free, off: () => !eng(), run: () => send('mode', { value: 'free' }) }, '-', { label: 'Record…', run: () => (isField() ? jobs.record(state.project) : run((p, r) => jobs.record(p, r))()) }, { label: 'Power curve…', off: () => !eng(), run: () => run((p, r) => jobs.sweep(p, r))() }]],
+  ['Tools', () => state.tools?.length ? groupTools() : [{ title: 'The study and analysis tools are not installed.' }]],
+  ['Help', [{ label: 'First steps', run: guide }, { label: 'Keyboard and mouse', keys: 'F1', run: shortcuts }, '-', { label: 'About Gascoustic', run: () => about(`${Object.keys(doc.lib?.types || {}).length} kinds of parts`) }]],
+];
+const groupTools = () => { const out = []; let g = null; for (const t of state.tools) { if (g !== null && t.group !== g) out.push('-'); g = t.group; out.push({ label: t.title, help: t.summary, run: () => openTool(t) }); } return out; };
+
+// --- pages for tools beside the drawing board ----------------------------------------------------------------------------------------
+const pages = new Map(); function showPage(id) { for (const [k, p] of pages) p.hidden = k !== id; const board = !id; $('bench').hidden = !board || isField(); $('fieldview').hidden = !board || !isField(); bench.off = !board || isField(); const v = $('views'); v.hidden = !pages.size; const tab = (k, t) => { const b = el('button', { type: 'button', role: 'tab', className: 'tab' }, t); b.setAttribute('aria-selected', String(k === (id || null))); b.onclick = () => showPage(k); return b; }; v.replaceChildren(el('div', { className: 'tabs', role: 'tablist' }, tab(null, 'Drawing'), [...pages].map(([k, p]) => { const b = tab(k, p.title2), x = el('span', { className: 'close', textContent: '×', title: 'Close' }); x.onclick = (e) => { e.stopPropagation(); p.stop?.(); p.remove(); pages.delete(k); showPage(null); }; b.append(x); return b; }))); if (board) bench.resize(); }
+const api = { send: (c, a) => { flush(); send(c, a); }, on: (type, fn) => { (taps[type] ||= new Set()).add(fn); return () => taps[type].delete(fn); }, model: () => doc.model, project: () => state.project, selection: () => bench.picked(), edit: (why, fn) => doc.edit(why, fn), select: (id) => { showPage(null); bench.select([id]); bench.show(id); }, probes: () => state.probes, library: () => doc.lib };
+function openTool(t) { if (!pages.has(t.id)) { const p = el('div', { className: 'toolpage' }); p.title2 = t.title; $('toolpages').append(p); pages.set(t.id, p); try { p.stop = t.open(p, api); } catch (e) { p.append(el('p', { textContent: `This tool could not be opened: ${e.message}` })); } } showPage(t.id); }
+
+// --- building the window --------------------------------------------------------------------------------------------------------------------
+let zoomB = {}, left, right, bottom, msgTab, sound; const bar = $('toolbar'), B = (k, ...a) => (tools[k] = button(k, ...a)), line = () => el('hr');
+zoomB = el('button', { type: 'button', className: 'tool', id: 'zoom', textContent: '100 %' }); tip(zoomB, 'Actual size', '', '1'); zoomB.onclick = () => bench.zoom(1 / bench.view.k); const strobe = $('strobe');
+bar.append(B('new', 'New engine', newEngine, { help: 'A complete engine from a few numbers. File, New empty workbench starts with nothing.' }), B('open', 'Open an example', openExample), B('save', 'Save', saveNow, { keys: 'Ctrl+S' }), line(), B('undo', 'Undo', () => doc.undo(), { keys: 'Ctrl+Z' }), B('redo', 'Redo', () => doc.redo(), { keys: 'Ctrl+Y' }), line(),
+  B('select', 'Select and move', () => setTool('select'), { keys: 'V' }), B('connect', 'Connect', () => setTool('connect'), { keys: 'C', text: 'Connect', help: 'Drag from one part to another. Without this tool the same works from the little rings of a part.' }), B('probe', 'Probe', () => setTool('probe'), { keys: 'P', text: 'Probe', help: 'Click a pipe or a part to see and hear what happens there.' }), B('note', 'Note', () => setTool('note'), { keys: 'N', help: 'Write something on the drawing.' }), line(),
+  B('rotate', 'Rotate', () => bench.turn(90), { keys: 'R' }), B('flip', 'Mirror', () => bench.mirror(), { keys: 'F' }), B('trash', 'Delete', () => bench.remove(), { keys: 'Del' }), line(), B('minus', 'Zoom out', () => bench.zoom(0.8), { keys: '−' }), zoomB, B('plus', 'Zoom in', () => bench.zoom(1.25), { keys: '+' }), B('fit', 'Show everything', () => bench.fit(), { keys: '0' }), el('span', { className: 'gap' }), B('pause', 'Pause', () => send('pause', { value: !state.paused }), { text: 'Pause', keys: 'Space' }), B('restart', 'Start again', () => { flush(); send('restart'); }, { keys: 'Ctrl+Enter', help: 'From rest, with everything as it is now.' }), line());
+const soundBox = el('span', { className: 'inline' }); bar.append(soundBox); sound = new Sound(soundBox); menuBar($('menubar'), menus);
+left = tabs($('left-head'), [['parts', 'Parts', $('parts')], ['model', 'Model', $('model')]], 'parts', 'left.tab', (k) => { if (k === 'model') { tree.show(); } }); right = tabs($('right-head'), [['props', 'Settings', $('props')], ['console', 'Controls', $('console')]], 'props', 'right.tab'); bottom = tabs($('bottom-head'), [['scopes', 'Graphs', $('scopes')], ['messages', 'Messages', $('messages')]], 'scopes', 'bottom.tab'); msgTab = bottom.btn.messages;
+$('bottom-head').append(el('span', { className: 'gap' }), B('hold', 'Hold the graphs', (e) => { const v = !scopes.held; scopes.hold(v); tools.hold.setAttribute('aria-pressed', String(v)); void e; }, { help: 'The picture stands still, the simulation goes on.' }), B('measure', 'Two cursors', () => { const v = !scopes.measuring; scopes.measure(v); tools.measure.setAttribute('aria-pressed', String(v)); }, { help: 'Drag A and B in a graph; the difference is shown.' }), B('unzoom', 'Show the whole axis', () => scopes.setZoom([0, 1]), { help: 'Turn the wheel over a graph to look closer, drag with Shift to move.' }), B('table', 'Save the graphs as a table', () => scopes.export(), { help: 'What you see now, as a CSV file for a spreadsheet.' }));
+for (const [k, n] of [['hold', 'pause'], ['measure', 'flip'], ['unzoom', 'fit'], ['table', 'save']]) tools[k].firstChild.replaceWith(icon(n)); tools.unzoom.disabled = true;
+$('status').append(el('b', { id: 'st-run', textContent: 'Connecting' }), el('span', { id: 'st-speed' }), el('label', { className: 'inline' }, 'Detail', el('select', { id: 'detail' })), el('span', { id: 'st-cells' }), el('button', { type: 'button', id: 'st-msg' }), el('span', { className: 'gap' }), el('span', { id: 'st-sel' }), el('span', { id: 'fps' }), el('span', { id: 'where' }));
+tip($('detail').parentElement, 'Level of detail', 'Finer grids carry more treble and cost more computing time: four times as much for twice the detail.'); $('detail').onchange = (e) => send('detail', { rate: e.target.value }); $('st-msg').onclick = () => { if (!shown('bottom')) panel('bottom'); bottom.open('messages'); }; tip($('st-speed'), 'Speed of the calculation', 'Above 1 the sound runs without gaps.');
+splitter($('split-left'), 'left', 'x', 1, 176, () => Math.min(460, innerWidth * 0.34), 236); splitter($('split-right'), 'right', 'x', -1, 262, () => Math.min(560, innerWidth * 0.42), 308); splitter($('split-bottom'), 'bottom', 'y', -1, 120, () => innerHeight - 250, Math.round(Math.max(236, Math.min(400, innerHeight * 0.36)))); for (const k of ['left', 'right', 'bottom']) if (recall(`hide.${k}`)) panel(k);
+for (const [k, t] of VIEWS) { const b = el('button', { type: 'button', role: 'radio', textContent: t }); b.dataset.q = k; b.onclick = () => colour(k); $('colour-by').append(b); } $('colour-by').onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.stopPropagation(); const L = [...$('colour-by').children], n = L[(L.indexOf(document.activeElement) + d + L.length) % L.length]; n.focus(); n.click(); }; live.by = recall('colour', 'p'); bench.names = recall('names', 'auto');
+$('btn-freeze').onclick = () => { state.frozen = !state.frozen; $('btn-freeze').setAttribute('aria-pressed', String(state.frozen)); }; $('toast').onclick = () => toast(null); strobe.value = recall('strobe', 52); strobe.oninput = () => { strobe.style.setProperty('--fill', `${strobe.value}%`); keep('strobe', +strobe.value); }; strobe.oninput(); if (matchMedia('(prefers-reduced-motion: reduce)').matches) $('btn-freeze').click();
+let legendAt = 0; function legendLater(now) { const t = performance.now(); if (now || t - legendAt > 1000) { legendAt = t; live.legend($('legend')); } } setTool('select'); colour(live.by); count(); showMessages(); title();
+
+const PLAIN = { v: () => setTool('select'), c: () => setTool('connect'), p: () => setTool('probe'), n: () => setTool('note'), r: () => bench.turn(90), R: () => bench.turn(-90), f: () => bench.mirror(), m: () => sound.toggle(), 0: () => bench.fit(), 1: () => bench.zoom(1 / bench.view.k), '+': () => bench.zoom(1.25), '=': () => bench.zoom(1.25), '-': () => bench.zoom(0.8), Delete: () => bench.remove(), Backspace: () => bench.remove(), F1: shortcuts, F9: () => panel('bottom') };
+const CTRL = { z: () => doc.undo(), y: () => doc.redo(), Z: () => doc.redo(), x: () => bench.cut(), c: () => bench.copy(), v: () => bench.paste(), d: () => bench.duplicate(), a: () => bench.all(), s: saveNow, o: openProjects, e: openText, f: find, Enter: () => { flush(); send('restart'); } };
+document.addEventListener('keydown', (e) => {
+  const t = e.target, typing = t.closest?.('input:not([type="range"]), textarea, select, dialog'); if (e.key === 'F1') { e.preventDefault(); shortcuts(); return; } if (typing && !(e.ctrlKey && ['s', 'o', 'e'].includes(e.key) && !t.closest('dialog'))) return; const c = e.ctrlKey || e.metaKey;
+  if (c && window.getSelection()?.toString() && e.key === 'c' && t !== bench.top) return; const f = (c ? CTRL : e.altKey ? {} : PLAIN)[e.key]; if (f && !(isField() && ['x', 'c', 'v', 'd', 'a', 'z', 'y', 's'].includes(e.key))) { e.preventDefault(); f(); return; } if (e.key.toLowerCase() === 'w' && controls.free && !e.repeat && !c) { controls.press(1); return; } if (e.key === ' ' && t.tagName !== 'BUTTON' && t !== bench.top) { e.preventDefault(); send('pause', { value: !state.paused }); }
+}); document.addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'w' && controls.free) controls.press(0); }); bench.top.addEventListener('keyup', (e) => { if (e.key === ' ' && !bench.act && performance.now() - (bench.spaceAt || 0) < 260) send('pause', { value: !state.paused }); });
+
+// --- one picture ---------------------------------------------------------------------------------------------------------------------------------
+// The graphs have a thread of their own. Here only what changed is drawn again, the gas at most 20 times per second.
+const cycleTime = () => 30 * (0.5 / 30) ** (+strobe.value / 100); let last = performance.now(), valuesAt = 0;
+function frame(now) {
+  requestAnimationFrame(frame); screen.n++; const dt = Math.min((now - last) / 1000, 0.1); last = now; if (field?.active) { field.draw(); return; } if (bench.off) return;
+  const c = live.cap; bench.frozen = state.frozen || state.paused; if (c && !state.frozen && !state.scrub) live.phase = (live.phase + dt / cycleTime()) % 1; if (c) { const r = cycleTime() / (c.frames / c.rate); say($('strobe-out'), `1 : ${r >= 10 ? Math.round(r) : num(r)}`); }
+  if (now - valuesAt > 120 && state.probes.length) { valuesAt = now; let ch = false; scopes.rows.forEach((r) => { const u = scopes.axes[r.graph]?.unit, v = u && r.value === r.value && r.value != null ? `${num(r.value)} ${u}` : ''; if (bench.values[r.p.id] !== v) { bench.values[r.p.id] = v; ch = true; } }); if (ch) bench.redraw('top'); } bench.tick(now);
+}
+function setLibrary(L) { if (!L?.types || doc.lib) return; doc.lib = L; setUnits(L.units); library.build(); inspector.open(); emptyBoard(); connect(); }
+import('./tools.js').then((m) => { state.tools = m.TOOLS || []; const c = el('link', { rel: 'stylesheet', href: '/static/tools.css' }); document.head.append(c); }).catch(() => { state.tools = []; });
+document.fonts.load(`500 14px ${FONT}`).finally(async () => { requestAnimationFrame(frame); for (let i = 0; ; i++) { try { setLibrary(await (await fetch('/library.json')).json()); break; } catch { if (!i) toast('Waiting for the simulation…', true); await new Promise((r) => setTimeout(r, 1000)); } } });
+window.gascoustic = { doc, bench, live, scopes, state, send }; // for tests and for the curious

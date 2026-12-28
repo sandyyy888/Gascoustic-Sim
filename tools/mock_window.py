@@ -133,6 +133,7 @@ def packed(kind, header, *arrays):
 class Mock:
     def __init__(self, model):
         self.model, self.saved, self.source, self.paused, self.listen, self.t = model, None, "i4", False, ["mic", 0], 0.0
+        self.gen = 0
         self.ctl = {"rpm": 3000.0, "throttle": 1.0, "load": 0.0, "spark": 0.0, "lambda": 0.9}
         self.mode = "dyno"
         self.bind()
@@ -172,6 +173,7 @@ class Mock:
                     b["cells"].append([pos, 8, r])
                     pos += 8
             self.parts[k] = b
+        self.gen += 1
         self.rotors = ["crank", "turbo"]
         self.cells = max(pos, 1)
         self.host = {}
@@ -267,25 +269,53 @@ class Mock:
             else:
                 V[:, i] = self.ctl["throttle"] if p["type"] == "throttle" else 0.3
         R = np.stack([ang, (ang * 23.7) % 360], 1).astype("<f4")
-        traces, heads = [], []
+        self.table = {}  # one cycle of every probe, for the stream
         for p in self.model.get("probes", []):
             if p.get("pipe") in self.pipes:
                 b = self.pipes[p["pipe"]]
-                y = P[:, b["start"] + min(int(p.get("x", 0) / b["length"] * b["n"]), b["n"] - 1)] if isinstance(p.get("x", 0), (int, float)) else P[:, b["start"]]
+                i = b["start"] + min(int(si(p.get("x", 0), "length", 0) / b["length"] * b["n"]), b["n"] - 1)
+                q = {"temperature": Tm, "velocity": U}.get(p.get("quantity"), P)
+                y = q[:, i] * (1 + 0.004 * np.sin(np.radians(ang * 23)))
             elif p.get("part") in self.parts and "node" in self.parts[p["part"]]:
-                y = N[:, 0, self.parts[p["part"]]["node"]]
+                y = N[:, 1 if p.get("quantity") == "temperature" else 0, self.parts[p["part"]]["node"]]
             else:
                 y = np.full(nc, 101325.0)
-            y = np.interp(np.linspace(0, nc - 1, 600), np.arange(nc), y)
-            heads.append({"id": p["id"], "min": float(y.min()), "max": float(y.max()), "mean": float(y.mean()), "rms": float(y.std())})
-            traces.append(y.astype("<f4"))
-        cells = np.stack([P, Tm, U, Y], 1)
+            self.table[p["id"]] = y
+        self.cycle = ang
+        K = 3 + np.abs(U) * 0.12
+        cells = np.stack([P, Tm, U, Y, K], 1)
         lo, hi = cells.min((0, 2)), cells.max((0, 2)) + 1e-3
         q = ((cells - lo[None, :, None]) / (hi - lo)[None, :, None] * 65535).astype("<u2")
-        head = {"engine": bool(cyl), "frames": 960, "every": 8, "rate": 24000, "snaps": nc, "cells": int(self.cells), "nodes": N.shape[2], "lo": lo.tolist(), "hi": hi.tolist(), "probes": heads, "trace": 600 if traces else 0, "step": 1,
+        head = {"engine": bool(cyl), "frames": 960, "every": 8, "rate": 24000, "snaps": nc, "cells": int(self.cells), "nodes": N.shape[2], "lo": lo.tolist(), "hi": hi.tolist(), "fields": ["p", "T", "u", "y", "k"],
                 "crank": ang.round(2).tolist() if cyl else [], "rpm": self.ctl["rpm"], "t": self.t, "valves": V.shape[1], "rotors": 2}
         pad = np.zeros((-q.size) % 4, "<u2")
-        return packed(2, head, q, pad, N, V, R, *traces)
+        return packed(2, head, q, pad, N, V, R)
+
+    def stream(self, n=120, rate=24000.0):
+        """5 ms of every probe, as gui/live.py sends it."""
+        eng = any(b.get("period") for b in self.parts.values())
+        t = self.t + np.arange(1, n + 1) / rate
+        self.t = float(t[-1])
+        self.a = (getattr(self, "a", 0.0) + self.ctl["rpm"] * 6 * n / rate) % 720
+        ang = (self.a - self.ctl["rpm"] * 6 * np.arange(n - 1, -1, -1) / rate) % 720
+        f = self.ctl["rpm"] / 30 if eng else 440.0
+        noise = np.random.normal(0, 1, n)
+        raw = 3 * sum(np.sin(2 * np.pi * f * k * t + k * k) / k**1.4 for k in range(1, 9)) + 0.05 * noise
+        m = np.interp(np.arange(2 * n) / 2, np.arange(n), raw) * 0.03
+        items = [p for p in self.model.get("probes", []) if p["id"] in getattr(self, "table", {})]
+        head = {"na": 2 * n, "n": n, "rate": rate, "gen": self.gen, "t": round(self.t, 4), "ids": [p["id"] for p in items], "np": len(items)}
+        parts = [m.astype("<f4"), raw.astype("<f4")]
+        if eng:
+            w = self.ctl["rpm"] * math.pi / 30
+            tq = 200 + 3 * math.sin(self.t * 9)
+            head |= {"angle": 1, "period": 720, "v": [round(self.ctl["rpm"] + 2 * math.sin(40 * self.t), 2), round(tq, 3), round(tq * w, 1), 0.971, 84.2e5 + 4e4 * math.sin(77 * self.t), 12.6e5, 29.7, 252.0, 0, 0.5]}
+            a = ang.astype("<f4")
+            a[a >= 720] = 0
+            parts.append(a)
+        for p in items:
+            y = self.table[p["id"]]
+            parts.append((np.interp(ang, self.cycle[: len(y)] % 720, y, period=720) if eng else y.mean() + 40 * np.sin(2 * np.pi * f * t)).astype("<f4"))
+        return packed(5, head, *parts)
 
     def controls(self):
         eng = any(b.get("period") for b in self.parts.values())
@@ -302,7 +332,7 @@ class Mock:
         eng = any(b.get("period") for b in self.parts.values())
         return {"type": "project", "name": self.model.get("name", ""), "description": self.model.get("description", ""), "kind": "model", "engine": eng, "source": self.source, "meta": {"cylinders": 4, "period": 720, "idle": 850, "redline": 7000, "phases": [0]} if eng else {},
                 "gases": ["air", "burned", "fuel"], "ambient": {"p": 101325, "T": 298.15}, "notes": [], "score": [], "mics": [{"id": "rear", "label": "0.5 m from the tailpipe, 45 deg"}, {"id": "bay", "label": "0.5 m from the intake"}], "listen": self.listen,
-                "cells": self.cells, "rate": 24000, "detail": "auto", "window": 20, "quantities": ["pressure", "temperature", "velocity"], "text": json.dumps(self.model, indent=1)}
+                "cells": self.cells, "rate": 24000, "detail": "auto", "window": 20, "quantities": ["pressure", "sound", "temperature", "velocity", "mach", "mass_flow"], "text": json.dumps(self.model, indent=1)}
 
     def bound(self):
         return {"type": "bound", "pipes": self.pipes, "parts": self.parts, "nodes": self.nodes, "valves": self.valves, "rotors": self.rotors}
@@ -333,23 +363,28 @@ async def websocket(request):
         await say(m.capture())
 
     async def pump():
-        k = 0
+        loop, k, t0 = asyncio.get_running_loop(), 0, None
         while True:
-            await asyncio.sleep(0.12)
+            await asyncio.sleep(0.004)
             if m.paused or not m.parts:
+                t0 = None
                 continue
-            k += 1
-            m.t += 0.12
-            f = np.geomspace(20, 16000, 260)
-            fire = m.ctl["rpm"] / 30
-            db = 95 - 18 * np.log10(f / 60) + 12 * np.cos(2 * np.pi * f / fire) + np.random.normal(0, 2, 260)
-            await say(packed(3, {"n": 260, "f0": 20.0, "f1": 16000.0, "spl": 104.2, "dba": 98.6, "peak": 5.0}, db.astype("<f4")))
-            if k % 2 == 0:
-                e = {"rpm": m.ctl["rpm"], "torque": 201.3, "power": 201.3 * m.ctl["rpm"] * math.pi / 30, "ve": 0.971, "pmax": 84.2e5, "bmep": 12.6e5, "spark": 29.7, "bsfc": 252.0, "misfires": 0, "knock": 0.5}
-                await say({"type": "status", "speed": 1.52, "rate": 24000, "t": m.t, "floors": 0, "engine": e if m.controls()["items"] else None})
-            if k % 5 == 0:
-                await say(m.capture())
+            if t0 is None:
+                t0, k = loop.time(), 0
+            while k * 0.005 < loop.time() - t0:
+                k += 1
+                if hasattr(m, "table"):
+                    await say(m.stream())
+                if k % 50 == 0:
+                    await say({"type": "status", "speed": 1.52, "rate": 24000, "t": m.t, "floors": 0})
+                if k % 200 == 0:
+                    await say(m.capture())
 
+    async def hello():
+        await say({"type": "presets", "items": [{"id": i, "name": n, "kind": k, "description": d} for i, n, k, d in PRESETS]})
+        await announce()
+
+    await hello()  # like the real server: a new page gets everything at once
     task = asyncio.create_task(pump())
     try:
         async for msg in ws:
@@ -359,8 +394,7 @@ async def websocket(request):
             cmd = c.pop("cmd")
             log.append({"cmd": cmd, **{k: v for k, v in c.items() if k != "model"}})
             if cmd == "hello":
-                await say({"type": "presets", "items": [{"id": i, "name": n, "kind": k, "description": d} for i, n, k, d in PRESETS]})
-                await announce()
+                await hello()
             elif cmd == "load":
                 m.__init__(MODELS.get(c["source"], MODELS["i4"])())
                 m.source = c["source"]
@@ -390,9 +424,21 @@ async def websocket(request):
                 except ValueError:
                     await say({"type": "error", "text": "the file is not a description this helper can read"})
             elif cmd == "save":
+                if c["name"] == "My header test" and not c.get("overwrite"):
+                    await say({"type": "error", "code": "exists", "name": c["name"], "text": "a project with this name exists"})
+                    continue
                 m.saved = c.get("name")
-                await say({"type": "model", "model": m.model, "source": m.source, "saved": m.saved})
-                await say({"type": "hint", "text": f"Saved as {m.saved}."})
+                await say({"type": "saved", "name": m.saved})
+            elif cmd == "text":
+                await say({"type": "text", "text": json.dumps(m.model, indent=1)})
+            elif cmd == "apply":
+                try:
+                    m.model = json.loads(c["text"])
+                    m.bind()
+                    await say({"type": "model", "model": m.model, "source": m.source, "saved": m.saved, "edit": "Edit text"})
+                    await announce(False)
+                except ValueError as e:
+                    await say({"type": "error", "text": f"line {getattr(e, 'lineno', '?')}: {e}"})
             elif cmd == "projects":
                 await say({"type": "projects", "items": [{"name": "My header test", "changed": "2026-12-27 18:40"}, {"name": "Flute with helium", "changed": "2026-12-20 09:12"}], "folder": "Documents/Gascoustic"})
             elif cmd == "set":
@@ -411,16 +457,19 @@ async def websocket(request):
                 await say({"type": "listen", **c})
             elif cmd == "probe_add":
                 ids = {p["id"] for p in m.model.setdefault("probes", [])}
-                i = next(k for k in range(1, 99) if f"probe{k}" not in ids)
+                i = c.get("id") or next(f"probe{k}" for k in range(1, 99) if f"probe{k}" not in ids)
                 x = c.get("x", 0)
-                m.model["probes"].append({"id": f"probe{i}", "quantity": c["quantity"], **({"pipe": c["pipe"], "x": x, "label": f"{c['pipe']}, {x * 1000:.0f} mm"} if c.get("pipe") else {"part": c["part"], "label": c["part"]})})
+                m.model["probes"].append({"id": i, "quantity": c["quantity"], **({"pipe": c["pipe"], "x": x} if c.get("pipe") else {"part": c["part"]}), "label": c.get("label") or i})
+                m.gen += 1
                 await say(m.probes())
                 await say(m.capture())
             elif cmd in ("probe_move", "probe_remove", "probe_quantity"):
                 if cmd == "probe_remove":
                     m.model["probes"] = [p for p in m.model["probes"] if p["id"] != c["id"]]
+                m.gen += 1
                 for p in m.model["probes"]:
                     if p["id"] == c["id"]:
+                        p.pop("pipe", None) if "part" in c else p.pop("part", None) if "pipe" in c else None
                         p.update({k: v for k, v in c.items() if k in ("pipe", "x", "quantity", "part")})
                 await say(m.probes())
                 await say(m.capture())
