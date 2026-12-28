@@ -11,7 +11,7 @@ from math import sqrt
 import numba as nb
 import numpy as np
 
-from .._jit import FAST, INLINE
+from .._jit import FAST, INLINE, STRICT
 
 NG = 3
 PAR = {**FAST, "parallel": True}
@@ -302,6 +302,18 @@ def damp(U, D):
                 U[v, j, i] *= D[j, i]
 
 
+@nb.njit(**STRICT)
+def finite(U):
+    for v in range(U.shape[0]):
+        for j in range(U.shape[1]):
+            s = 0.0
+            for i in range(U.shape[2]):
+                s += abs(U[v, j, i])
+            if not s < 1e300:
+                return False
+    return True
+
+
 class CpuBackend:
     name = "CPU"
 
@@ -359,5 +371,5 @@ class CpuBackend:
                 damp(self.U, damping)
             for q, (i, j) in enumerate(probes):
                 out[n, q] = self.U[:, j, i]
-        self.speed = float(sp.max())
+        self.speed = float(sp.max()) if finite(self.U) else np.nan
         return out

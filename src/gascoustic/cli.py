@@ -263,7 +263,7 @@ def cmd_validate(args):
     from .validate import run_all
 
     _compile_notice()
-    return run_all(args.only)
+    return run_all(args.only, args.markdown)
 
 
 def cmd_gui(args):
@@ -329,6 +329,7 @@ def build_parser():
 
     v = sub.add_parser("validate", help="check the solver against exact solutions and theory")
     v.add_argument("only", nargs="*", help="names of single checks")
+    v.add_argument("--markdown", metavar="FILE", help="also write the results as tables")
     v.set_defaults(fn=cmd_validate)
     return p
 

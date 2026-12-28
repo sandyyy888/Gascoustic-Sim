@@ -50,3 +50,6 @@ FIRST_RUN = _select_cache()  # True when the kernels still have to be compiled
 
 FAST = {"fastmath": True, "error_model": "numpy", "nogil": True, "cache": True}
 INLINE = {"fastmath": True, "error_model": "numpy", "nogil": True, "forceinline": True}
+# For checks that must see NaN. The flag has to be spelled out: Numba lets a function without it
+# inherit "fastmath" from whichever caller happens to compile it first.
+STRICT = {"fastmath": False, "error_model": "numpy", "nogil": True, "cache": True}

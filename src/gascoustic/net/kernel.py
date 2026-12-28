@@ -6,7 +6,7 @@ import numpy as np
 
 from . import flow
 from .cylinder import DEG, chambers, crankshaft, heat_coefficient, knock_integral
-from .._jit import FAST
+from .._jit import FAST, STRICT
 from .layout import *  # noqa: F401,F403
 from .nodes import couple, flow_noise, jets, openings, perforates, volumes
 
@@ -168,7 +168,8 @@ def record(m, f, probe_out):
         else:
             probe_out[k, f, 0] = nf[i, NF_P]
             probe_out[k, f, 1] = nf[i, NF_T]
-            probe_out[k, f, 2] = nf[i, NF_P] / (nf[i, NF_R] * nf[i, NF_T])
+            volume = m.nodes_i[i, NI_KIND] == N_VOLUME and nf[i, NF_V] > 0  # true density, covolume included
+            probe_out[k, f, 2] = nf[i, NF_M] / nf[i, NF_V] if volume else nf[i, NF_P] / (nf[i, NF_R] * nf[i, NF_T])
             probe_out[k, f, 3] = 0.0
             probe_out[k, f, 4] = nf[i, NF_Y1]
             probe_out[k, f, 5] = nf[i, NF_Y2]
@@ -190,7 +191,7 @@ def snapshot(m, cells, nodes):
         nodes[0, n], nodes[1, n], nodes[2, n], nodes[3, n] = nf[n, NF_P], nf[n, NF_T], nf[n, NF_Y1], nf[n, NF_V]
 
 
-@nb.njit(error_model="numpy", nogil=True, cache=True)  # deliberately without fastmath: NaN must be seen
+@nb.njit(**STRICT)
 def healthy(m):
     s = 0.0
     e = m.S[ENE]

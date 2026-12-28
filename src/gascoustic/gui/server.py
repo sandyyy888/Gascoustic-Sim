@@ -17,11 +17,17 @@ from .jobs import RenderJob
 from .live import Live, open_initial
 
 
-def _allowed(request, port):
+HOST = web.AppKey("host", str)
+CLIENTS = web.AppKey("clients", set)
+LIVE = web.AppKey("live", Live)
+
+
+def _allowed(request):
     """Only pages served by this very server may talk to it: a website open in another tab could
     otherwise reach a local port (cross-site WebSocket, DNS rebinding)."""
+    port = request.transport.get_extra_info("sockname")[1]
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
-    extra = request.app["host"]
+    extra = request.app[HOST]
     if extra not in ("127.0.0.1", "localhost", "::1"):
         hosts.add(request.headers.get("Host", ""))  # the user chose to expose the server
     if request.headers.get("Host") not in hosts:
@@ -32,7 +38,7 @@ def _allowed(request, port):
 
 @web.middleware
 async def guard(request, handler):
-    if not _allowed(request, request.app["port"]):
+    if not _allowed(request):
         raise web.HTTPForbidden(text="This address only serves the Gascoustic window on this computer.")
     resp = await handler(request)
     if not resp.prepared:
@@ -46,9 +52,9 @@ async def websocket(request):
     await ws.prepare(request)
     app = request.app
     q: asyncio.Queue = asyncio.Queue(maxsize=400)
-    app["clients"].add(q)
-    live = app["live"]
-    live.clients = len(app["clients"])
+    app[CLIENTS].add(q)
+    live = app[LIVE]
+    live.clients = len(app[CLIENTS])
 
     async def pump():
         while True:
@@ -73,14 +79,14 @@ async def websocket(request):
             live.post(c)
     finally:
         task.cancel()
-        app["clients"].discard(q)
-        live.clients = len(app["clients"])
+        app[CLIENTS].discard(q)
+        live.clients = len(app[CLIENTS])
     return ws
 
 
-def make_app(config=None, host="127.0.0.1", port=8765):
+def make_app(config=None, host="127.0.0.1"):
     app = web.Application(middlewares=[guard], client_max_size=4 << 20)
-    app["host"], app["port"], app["clients"] = host, port, set()
+    app[HOST], app[CLIENTS] = host, set()
     static = Path(str(resources.files("gascoustic").joinpath("gui", "static")))
 
     async def index(_):
@@ -103,7 +109,7 @@ def make_app(config=None, host="127.0.0.1", port=8765):
         loop = asyncio.get_running_loop()
 
         def deliver(m):
-            for q in list(app["clients"]):
+            for q in list(app[CLIENTS]):
                 if q.full():  # a stalled browser tab: drop the oldest data, keep the newest
                     try:
                         q.get_nowait()
@@ -111,12 +117,18 @@ def make_app(config=None, host="127.0.0.1", port=8765):
                         pass
                 q.put_nowait(m)
 
-        app["live"] = Live(lambda m: loop.call_soon_threadsafe(deliver, m))
-        app["live"].start()
-        open_initial(app["live"], config)
+        def send(m):
+            try:
+                loop.call_soon_threadsafe(deliver, m)
+            except RuntimeError:  # the server is shutting down
+                live.quit = True
+
+        live = app[LIVE] = Live(send)
+        live.start()
+        open_initial(live, config)
 
     async def stop(app):
-        app["live"].quit = True
+        app[LIVE].quit = True
 
     app.on_startup.append(start)
     app.on_cleanup.append(stop)
@@ -156,7 +168,7 @@ def serve(config=None, host="127.0.0.1", port=8765, open_browser=True):
                 port = p
                 break
     url = f"http://127.0.0.1:{port}/"
-    app = make_app(config, host, port)
+    app = make_app(config, host)
     print(f"Gascoustic is running at {url}\nPress Ctrl+C here to stop it.", flush=True)
 
     async def started(_):

@@ -8,6 +8,7 @@ import numpy as np
 from ..gas.thermo import make_mixture
 from ..units import ConfigError, Spec, parse
 
+BROKEN = "The 2D solution broke down. Try smaller cells or a gentler source."
 AXIS_NAMES = {"wall": 0, "open": 1, "axis": 2}
 
 
@@ -369,7 +370,7 @@ class FieldSim:
                 for q, st in zip(self.sources, was):
                     q["signal"].state = st
             else:
-                raise RuntimeError("the 2D solution broke down. Try smaller cells or a gentler source")
+                raise RuntimeError(BROKEN)
             T.append(self.t + dt * np.arange(1, n + 1))
             S.append(out)
             self.t += n * dt
@@ -384,6 +385,8 @@ class FieldSim:
         rho = self.rho0 + U[0]
         u, v = U[1] / rho, U[2] / rho
         dp = (self.gamma - 1) * (U[3] - 0.5 * rho * (u * u + v * v))
+        if not np.isfinite(dp).all():
+            raise RuntimeError(BROKEN)
         return rho, u, v, dp, U[4] / rho
 
     def probe_series(self, samples, probe_index, quantity):
