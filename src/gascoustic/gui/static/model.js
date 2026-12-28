@@ -104,8 +104,12 @@ export class Doc {
       const q = this.model.pipes[id], via = q.via || []; let a = this.where(q.from, this.rough(q.to)), b = this.where(q.to, this.rough(q.from));
       a ||= { x: b?.x - 60 || 0, y: b?.y || 0, dx: 0, dy: 0 }; b ||= { x: a.x + 60, y: a.y, dx: 0, dy: 0 };
       if (via.length) { const f = this.where(q.from, { x: via[0][0], y: via[0][1] }), t = this.where(q.to, { x: via.at(-1)[0], y: via.at(-1)[1] }); a = f || a; b = t || b; }
-      return smooth(corners(a, b, via, { shift: via.length ? 0 : this.shift(id, a, b) }));
+      return smooth(corners(a, b, via, { shift: via.length ? 0 : this.shift(id, a, b), from: this.busy(id, q.from), to: this.busy(id, q.to) }));
     });
+  }
+  busy(id, ref) { // at a junction: the directions other pipes already leave in, so that pipes do not lie on each other
+    const r = parseRef(ref), p = r.part && this.model.parts[r.part]; if (p?.type !== 'junction') return null; const out = [];
+    for (const [k, q] of Object.entries(this.model.pipes)) { if (k === id) break; const e = nameIn(q.from) === r.part ? 'to' : nameIn(q.to) === r.part ? 'from' : null; if (!e) continue; const v = q.via?.length ? (e === 'to' ? q.via[0] : q.via.at(-1)) : null, w = v ? { x: v[0], y: v[1] } : this.rough(q[e]); if (!w) continue; const dx = w.x - p.at[0], dy = w.y - p.at[1]; out.push(Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)]); } return out;
   }
   rough(ref) { const r = parseRef(ref); if (r.free) return { x: r.x, y: r.y }; const p = this.model.parts[r.part]; return p ? { x: p.at[0], y: p.at[1] } : null; }
   shift(id, a, b) { // pipes that run side by side into the same part do not lie on top of each other

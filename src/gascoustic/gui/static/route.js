@@ -45,13 +45,15 @@ export function corners(a, b, via = [], opt = {}) {
   const stub = opt.stub ?? 18, out = [[a.x, a.y]], ends = [{ ...a }, ...via.map(([x, y]) => ({ x, y, dx: 0, dy: 0 })), { ...b }];
   let from = ends[0];
   for (let i = 1; i < ends.length; i++) {
-    const to = ends[i], path = leg(from, to, stub, i === 1 ? opt.shift : 0); out.push(...path);
+    const to = ends[i], path = leg(from, to, stub, i === 1 ? opt.shift : 0, i === 1 ? opt.from : null, i === ends.length - 1 ? opt.to : null); out.push(...path);
     const n = out.length, [px, py] = out[n - 2] || out[0], [qx, qy] = out[n - 1]; // leave a bend point the way the pipe arrived
     from = { x: to.x, y: to.y, dx: Math.sign(Math.round(qx - px)), dy: Math.sign(Math.round(qy - py)), soft: true };
   }
   return tidy(out);
 }
-function leg(a, b, stub, shift = 0) { // orthogonal way between two ends, without the first point
+// Orthogonal way between two ends, without the first point. `busy1`, `busy2`: directions in which other pipes leave the ends.
+function leg(a, b, stub, shift = 0, busy1 = null, busy2 = null) {
+  const taken = (L, x, y) => L?.some((d) => d[0] === x && d[1] === y);
   const s = (e) => (e.dx || e.dy ? (e.soft ? 0 : stub) : 0), p = [a.x + a.dx * s(a), a.y + a.dy * s(a)], q = [b.x + b.dx * s(b), b.y + b.dy * s(b)];
   const [px, py] = p, [qx, qy] = q, mx = (px + qx) / 2 + shift, my = (py + qy) / 2 + shift, tries = [];
   const add = (...mid) => tries.push([[a.x, a.y], p, ...mid, q, [b.x, b.y]]);
@@ -60,13 +62,14 @@ function leg(a, b, stub, shift = 0) { // orthogonal way between two ends, withou
   for (const o of [40, -40]) { const far = o > 0 ? Math.max(px, qx) + o : Math.min(px, qx) + o, farY = o > 0 ? Math.max(py, qy) + o : Math.min(py, qy) + o; add([far, py], [far, qy]); add([px, farY], [qx, farY]); }
   let best = null, cost = Infinity;
   for (const t of tries) {
-    let c = 0, dir = a.dx || a.dy ? [a.dx, a.dy] : null;
+    let c = 0, dir = a.dx || a.dy ? [a.dx, a.dy] : null, one = false;
     for (let i = 1; i < t.length; i++) {
       const dx = t[i][0] - t[i - 1][0], dy = t[i][1] - t[i - 1][1], L = Math.abs(dx) + Math.abs(dy); if (L < 0.01) continue;
-      const u = [Math.sign(dx), Math.sign(dy)]; c += L; if (dx && dy) c += 5000;
+      const u = [Math.sign(dx), Math.sign(dy)]; c += L; if (!one) { one = true; if (taken(busy1, u[0], u[1])) c += 420; } if (dx && dy) c += 5000;
       if (dir) { const dot = dir[0] * u[0] + dir[1] * u[1]; if (dot < -0.5) c += a.soft && i <= 2 ? 300 : 1200; else if (dot < 0.5) c += 26; }
       dir = u;
     }
+    if (dir && taken(busy2, -dir[0] || 0, -dir[1] || 0)) c += 420;
     if (dir && (b.dx || b.dy)) { const dot = dir[0] * -b.dx + dir[1] * -b.dy; if (dot < -0.5) c += 1200; else if (dot < 0.5) c += 26; }
     if (c < cost - 0.01) { cost = c; best = t; }
   }

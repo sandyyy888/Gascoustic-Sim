@@ -170,10 +170,10 @@ export class Bench {
   }
   markers(g) { // numbered probes with their value
     const k = this.view.k; this.marks = []; this.probes.forEach((p, i) => {
-      const w = this.probePlace(p); if (!w) return; const off = 24 / k; let x = w.x + w.dx * off, y = w.y + w.dy * off; for (const o of this.marks) if (Math.hypot(o.x - x, o.y - y) < 23 / k) { x += w.dy ? 24 / k : 0; y -= w.dy ? 0 : 24 / k; }
-      const c = i < 8 ? PROBE_DARK[i] : '#7d888c'; g.strokeStyle = c; g.lineWidth = 2 / k; g.beginPath(); g.moveTo(w.x, w.y); g.lineTo(x, y); g.stroke(); g.fillStyle = c; g.beginPath(); g.arc(w.x, w.y, 3.4 / k, 0, TAU); g.fill();
-      const v = this.values[p.id]; if (v && this.readouts !== false) { g.font = `500 ${12.5 / k}px ${FONT}`; const tw = g.measureText(v).width; g.fillStyle = 'rgba(36,40,43,.85)'; g.fillRect(x + 9 / k, y - 8 / k, tw + 9 / k, 16 / k); g.fillStyle = INK; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(v, x + 14 / k, y + 0.6 / k); }
-      g.fillStyle = FIELD; g.beginPath(); g.arc(x, y, 12 / k, 0, TAU); g.fill(); g.fillStyle = c; g.beginPath(); g.arc(x, y, 10 / k, 0, TAU); g.fill(); g.fillStyle = i < 8 ? chipInk(i) : '#fff'; g.font = `600 ${13 / k}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x, y + 0.6 / k); this.marks.push({ id: p.id, x, y });
+      const w = this.probePlace(p); if (!w) return; const c = i < 8 ? PROBE_DARK[i] : '#7d888c', v = this.readouts !== false && this.values[p.id]; g.font = `500 ${12.5 / k}px ${FONT}`; const tw = v ? g.measureText('0,000 kPa').width + 18 / k : 12 / k;
+      let x = w.x + w.dx * (24 / k), y = w.y + w.dy * (24 / k); for (let n = 0; n < 8 && this.marks.some((o) => x - 12 / k < o.x + o.tw && x + tw > o.x - 12 / k && Math.abs(o.y - y) < 23 / k); n++) { y -= w.dy ? 24 / k : 0; if (!w.dy) y += 24 / k; } g.strokeStyle = c; g.lineWidth = 2 / k; g.beginPath(); g.moveTo(w.x, w.y); g.lineTo(x, y); g.stroke(); g.fillStyle = c; g.beginPath(); g.arc(w.x, w.y, 3.4 / k, 0, TAU); g.fill();
+      if (v) { g.font = `500 ${12.5 / k}px ${FONT}`; g.fillStyle = 'rgba(36,40,43,.85)'; g.fillRect(x + 9 / k, y - 8 / k, g.measureText(v).width + 9 / k, 16 / k); g.fillStyle = INK; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(v, x + 14 / k, y + 0.6 / k); }
+      g.fillStyle = FIELD; g.beginPath(); g.arc(x, y, 12 / k, 0, TAU); g.fill(); g.fillStyle = c; g.beginPath(); g.arc(x, y, 10 / k, 0, TAU); g.fill(); g.fillStyle = i < 8 ? chipInk(i) : '#fff'; g.font = `600 ${13 / k}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x, y + 0.6 / k); this.marks.push({ id: p.id, x, y, tw });
     });
   }
   probePlace(p) {
@@ -243,7 +243,7 @@ export class Bench {
 
   // --- moving and docking ------------------------------------------------------------------------------------------------
   startMove(id, x, y, insert) {
-    const d = this.doc, m = d.model, ids = new Set([...this.sel].filter((i) => m.parts[i] || i.startsWith('note:'))); if (m.parts[id] || id.startsWith('note:')) ids.add(id); if (!insert) d.begin();
+    const d = this.doc, m = d.model, ids = new Set([...this.sel].filter((i) => m.parts[i] || i.startsWith('note:'))); if (id && (m.parts[id] || id.startsWith('note:'))) ids.add(id); if (!insert) d.begin();
     const parts = new Set([...ids].filter((i) => m.parts[i])); for (const i of [...parts]) for (const c of d.ridingOn(i)) parts.add(c);
     for (const i of [...parts]) { const s = d.hostOf(i); if (s && !parts.has(s.host.part) && !(s.host.pipe && this.sel.has(s.host.pipe))) { m.links[s.link] = null; } } m.links = m.links.filter(Boolean); d.touch();
     const from = new Map([...parts].map((i) => [i, [...m.parts[i].at]])), notes = [...ids].filter((i) => i.startsWith('note:')).map((i) => { const c = m.comments[+i.slice(5)]; return [c, [...c.at]]; }), loose = [], float = new Set(parts);
