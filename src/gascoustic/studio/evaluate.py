@@ -11,12 +11,15 @@ from __future__ import annotations
 import copy
 import difflib
 import math
+import os
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 import numpy as np
+import yaml
 
 from ..audio.signal import spl, spl_a
-from ..config import QUANTITIES, Project, build_project
+from ..config import QUANTITIES, Project, _Loader, build_project, read_text
 from ..net import layout as L
 from ..session import UNITS, Block, Session
 from ..units import ConfigError, parse
@@ -61,6 +64,89 @@ class Cancelled(Exception):
 def check(cancel):
     if cancel is not None and cancel():
         raise Cancelled
+
+
+# --- the only places that know how the solver stores things --------------------------------------------
+def shaft(model, row=0):
+    """State of a shaft (a view, so it can be changed). Older kernels have a single one."""
+    return model.crank if model.crank.ndim == 1 else model.crank[row]
+
+
+def chambers(session) -> list[str]:
+    """Names of the cylinders (or rotor chambers), in the order of the solver."""
+    m = session.sim.model
+    return [session.sim.node_names[int(k)] for k in m.cyl_i[:, L.CI_NODE]]
+
+
+def chamber(session, name) -> dict:
+    """What the solver knows about one cylinder: geometry and results of its last complete cycle."""
+    m, names = session.sim.model, chambers(session)
+    if name not in names:
+        raise ConfigError(f"there is no cylinder '{name}' (cylinders: {', '.join(names)})")
+    c = m.cyl_f[names.index(name)]
+    keys = {"vdisp": "CF_VDISP", "vc": "CF_VC", "bore": "CF_BORE", "phase": "CF_PHASE", "period": "CF_PERIOD", "closes": "CF_IVC", "opens": "CF_EVO",
+            "imep": "CF_IMEP", "pmax": "CF_PMAX", "tmax": "CF_TMAX", "air": "CF_MAIR", "ve": "CF_VE", "fuel": "CF_FUELCYC", "heat": "CF_QW",
+            "ca50": "CF_CA50OUT", "knock": "CF_KNOCKOUT", "residual": "CF_RES", "covolume": "CF_COVOL", "area": "CF_AP", "head": "CF_THEAD",
+            "piston": "CF_TPIST", "liner": "CF_TLINER", "head_area": "CF_AHEAD", "piston_area": "CF_APIST", "spark": "CF_SPARK"}
+    return {k: float(c[getattr(L, v)]) for k, v in keys.items() if hasattr(L, v)}
+
+
+def hold(session, rpm):
+    """Run the engine at a fixed speed, as on a dynamometer."""
+    row = shaft(session.sim.model)
+    session.sim.set("rpm", rpm, now=True)
+    row[L.X_MODE] = L.MODE_DYNO
+    row[L.X_OMEGA] = rpm * math.pi / 30
+
+
+# --- descriptions and parallel work ----------------------------------------------------------------------
+def description(source) -> tuple[dict, str, str]:
+    """(settings, text, name) of a file, a preset, a text or a ready dictionary."""
+    if isinstance(source, dict):
+        from .settings import dump
+
+        return source, dump(source), str(source.get("name", "untitled"))
+    text, stem = (source, "untitled") if "\n" in str(source) else read_text(source)
+    try:
+        raw = yaml.load(text, Loader=_Loader)
+    except yaml.YAMLError as e:
+        raise ConfigError(f"the file is not valid YAML: {e}") from None
+    if not isinstance(raw, dict):
+        raise ConfigError("the file must contain a mapping of settings")
+    return raw, text, str(raw.get("name", stem))
+
+
+def workers(n=None) -> int:
+    """How many simulations to run side by side: one processor core stays free for everything else."""
+    return max(1, min(int(n), 64)) if n else max(1, min((os.cpu_count() or 2) - 1, 16))
+
+
+def parallel(work, items, n=None, cancel=None):
+    """Run work(item) for all items, several at a time; yields (index, result or exception) as they finish.
+
+    Cancelling waits only for what has already begun (each simulation also looks at `cancel` itself)."""
+    items, todo = list(items), {}
+    with ThreadPoolExecutor(workers(n)) as ex:
+        try:
+            it = iter(enumerate(items))
+            while True:
+                check(cancel)
+                while len(todo) < workers(n):
+                    nxt = next(it, None)
+                    if nxt is None:
+                        break
+                    todo[ex.submit(work, nxt[1])] = nxt[0]
+                if not todo:
+                    return
+                done, _ = wait(todo, timeout=0.2, return_when=FIRST_COMPLETED)
+                for f in done:
+                    i, e = todo.pop(f), f.exception()
+                    if isinstance(e, (Cancelled, KeyboardInterrupt, SystemExit)):
+                        raise e
+                    yield i, e if e is not None else f.result()
+        finally:
+            for f in todo:
+                f.cancel()
 
 
 @dataclass
@@ -176,7 +262,7 @@ class Run:
         if o.place not in self.cache["sone"]:
             self.cache["sone"][o.place] = loudness(x, self.rate)
         N, specific = self.cache["sone"][o.place]
-        return N if o.name == "sone" else sharpness(N, specific)
+        return float(N) if o.name == "sone" else sharpness(N, specific)
 
 
 # --- places and points -------------------------------------------------------------------------------
@@ -219,13 +305,19 @@ def split(raw, overrides):
     return desc, live
 
 
-def hold(session, rpm):
-    """Run the engine at a fixed speed, as on a dynamometer."""
-    m = session.sim.model
-    row = m.crank if m.crank.ndim == 1 else m.crank[0]
-    session.sim.set("rpm", rpm, now=True)
-    row[L.X_MODE] = 0
-    row[L.X_OMEGA] = rpm * math.pi / 30
+def verify(raw, overrides=None, point=None) -> Project:
+    """Check names and values without simulating anything; raises ConfigError with a hint."""
+    desc, live = split(raw, overrides)
+    project = build_project(settings.changed(raw, desc) if desc else copy.deepcopy(raw), str(raw.get("name", "untitled")))
+    if project.net is None:
+        raise ConfigError("this tool works on engines and pipe networks, not on 2D fields")
+    known = [*project.net.controls, *(L.ENGINE_CONTROLS if project.kind == "engine" else ())]
+    for k, v in {**live, **(point or {})}.items():
+        if k not in known:
+            near = difflib.get_close_matches(k, known + [n["path"] for n in settings.numbers(raw)], 1)
+            raise ConfigError(f"there is no setting or live control '{k}'" + (f". Did you mean '{near[0]}'?" if near else "") + f" (controls: {', '.join(sorted(known))})")
+        parse(v, "rpm" if k == "rpm" else "number", k)
+    return project
 
 
 def start(raw, overrides=None, point=None, places=(), rate=RATE, smooth=False) -> tuple[Project, Session]:
@@ -277,6 +369,58 @@ def simulate(raw, overrides=None, point=None, places=(), rate=RATE, cycles=4, se
         check(cancel)
     fig = {q: float(np.mean([r[q] for r in rows])) for q in rows[0]}
     return Run(project, s, Block.join(blocks), fig, dict(point or {}), k)
+
+
+@dataclass
+class Cycle:
+    """The complete state of an engine (or instrument) over a stretch of time, sample by sample."""
+
+    session: Session
+    block: Block
+    angle: np.ndarray  # crank angle in degrees, rising through the whole recording
+
+    @property
+    def names(self):
+        return self.session.sim.node_names
+
+    def node(self, name) -> dict:
+        """p, T, V, burned share, density and fuel share of a volume or cylinder over the recording."""
+        k = self.names.index(name)
+        n = self.block.snaps[1][:, :, k].astype(float)
+        out = {"p": n[:, 0], "T": n[:, 1], "burned": n[:, 2], "V": n[:, 3]}
+        if name in self.block.probes:
+            c = self.block.probes[name]
+            out |= {"p": c[:, 0], "T": c[:, 1], "rho": c[:, 2], "burned": c[:, 4], "fuel": c[:, 5]}
+        return out
+
+    def theta(self, name) -> np.ndarray:
+        """Angle of a cylinder: 0 = its firing top dead centre, over [-half, half) of a cycle."""
+        c = chamber(self.session, name)
+        P = c["period"]
+        return (self.angle - c["phase"] + P / 2) % P - P / 2
+
+    def pipe(self, id) -> dict:
+        """Fields along a pipe over time: x, and p, T, u, burned share as [time, x]."""
+        q = self.session.net.get_pipe(id)
+        f = self.block.snaps[0][:, :, q.start:q.start + q.n]
+        return {"x": q.h * (np.arange(q.n) + 0.5), "length": q.length, "p": f[:, 0], "T": f[:, 1], "u": f[:, 2], "burned": f[:, 3]}
+
+
+def record_cycle(session, cycles=1, places=()) -> Cycle:
+    """Store everything during whole cycles (or 20 ms of an instrument)."""
+    if len(session.sim.model.cyl_i):
+        names = chambers(session)
+        have = {p["id"] for p in session.net.probes}
+        for c in [*names, *places]:
+            if c not in have:
+                place_id(session.net, c)
+        session.sim.set_probes()
+        n = cycle_frames(session) * cycles
+    else:
+        n = int(0.02 * session.rate) * cycles
+    b = session.capture(n, 1)
+    a = np.unwrap(b.crank[:, 0], period=360.0) if len(session.sim.model.cyl_i) else np.zeros(n)
+    return Cycle(session, b, a)
 
 
 def needs(outputs):
