@@ -33,8 +33,8 @@ NGEO = 22
 (NI_KIND, NI_P0, NI_NP, NI_CYL, NI_K0, NI_NK) = range(6)
 NNI = 6
 (NF_M, NF_E, NF_M1, NF_M2, NF_V, NF_T, NF_P, NF_PDOT, NF_HA, NF_TW, NF_PBAR, NF_Y1, NF_Y2,
- NF_R, NF_CP, NF_DM, NF_DE, NF_DM1, NF_DM2, NF_TAMB, NF_DV) = range(21)
-NNF = 21
+ NF_R, NF_CP, NF_DM, NF_DE, NF_DM1, NF_DM2, NF_TAMB, NF_DV, NF_TBURN) = range(22)
+NNF = 22  # NF_TBURN: temperature of the not yet scavenged burned gas in a chamber
 
 # --- ports: one pipe end attached to one node
 (PI_CELL, PI_FACE, PI_SIGN, PI_NODE, PI_VALVE, PI_RAD, PI_SRC, PI_PIPE, PI_GROUP) = range(9)
@@ -77,8 +77,8 @@ NCI = 7
  CF_FRE, CF_FME, CF_FMB, CF_KNOCK,
  CF_TIVC, CF_PIVC, CF_VIVC, CF_RES, CF_WORK, CF_QWACC, CF_PMAXACC, CF_TMAXACC,
  CF_IMEP, CF_PMAX, CF_TMAX, CF_MAIR, CF_VE, CF_FUELCYC, CF_QW, CF_CA50OUT, CF_KNOCKOUT,  # last full cycle
- CF_TEXH) = range(64)
-NCF = 64
+ CF_TEXH, CF_FUELACC) = range(65)
+NCF = 65
 (B_NONE, B_WIEBE, B_FLAME, B_DIESEL) = range(4)
 
 # --- crank

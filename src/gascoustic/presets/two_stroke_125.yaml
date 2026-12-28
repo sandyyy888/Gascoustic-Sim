@@ -1,8 +1,8 @@
 name: Two-stroke 125 cc racer
 description: >
-  Piston-ported single with an expansion chamber. The diffuser sucks the fresh charge through the
-  cylinder and the baffle cone pushes it back in; it only works when the waves arrive on time, so
-  the engine wakes up around 9000 to 12000 rpm.
+  Reed-valve single with an expansion chamber. The widening cone sucks the fresh charge through the
+  cylinder, the closing cone pushes back what escaped, and both only work when the waves arrive on
+  time: hardly any torque at 8000 rpm, then everything at once from 9500 to 12500.
 engine:
   type: two-stroke
   cylinders: 1
@@ -13,21 +13,22 @@ engine:
   crankcase_compression: 1.45
   redline: 13000 rpm
   idle: 2500 rpm
-  exhaust_port: {opens: 86 deg, width: 41 mm}
-  transfer_ports: {opens: 115 deg, width: 110 mm}
+  exhaust_port: {opens: 86 deg, width: 47 mm}
+  transfer_ports: {opens: 116 deg, width: 125 mm}
   combustion: {lambda: 0.88, turbulence: 1.4}
   octane: 100
 intake:
-  runner: {length: 110 mm, diameter: 38 mm}
-  throttle: 38 mm
+  runner: {length: 100 mm, diameter: 39 mm}
+  throttle: 39 mm
+  reed: {area: 13 cm2, full_open_pressure: 6 kPa}
 exhaust:
-  port: {length: 60 mm, diameter: 38 mm}
+  port: {length: 60 mm, diameter: 41 mm}
   headers:
     style: 4-1
-    primary:
-      profile: [[0 mm, 38 mm], [230 mm, 43 mm], [330 mm, 62 mm], [450 mm, 92 mm], [540 mm, 120 mm], [610 mm, 120 mm], [810 mm, 22 mm]]
+    primary:   # header, three-stage diffuser, belly, baffle cone; tuned with this simulator for 10000 to 12000 rpm
+      profile: [[0 mm, 41 mm], [190 mm, 44 mm], [320 mm, 64 mm], [505 mm, 94 mm], [620 mm, 122 mm], [735 mm, 122 mm], [985 mm, 20.5 mm]]
   system:
-    - pipe: {length: 200 mm, diameter: 22 mm}
-    - muffler: {type: absorptive, length: 200 mm, shell: 60 mm, core: 24 mm}
-    - pipe: {length: 30 mm, diameter: 24 mm}
+    - pipe: {length: 220 mm, diameter: 20.5 mm}
+    - muffler: {type: absorptive, length: 200 mm, shell: 60 mm, core: 22 mm}
+    - pipe: {length: 30 mm, diameter: 22 mm}
 run: {rpm: 11000 rpm, throttle: 1.0}

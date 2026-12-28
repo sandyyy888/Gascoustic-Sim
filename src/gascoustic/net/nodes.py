@@ -562,6 +562,19 @@ def couple(m, dt):
         A = pf[e, PF_A]
         T0, R0, cp0, y10, y20 = (nf[n, NF_T], nf[n, NF_R], nf[n, NF_CP], nf[n, NF_Y1], nf[n, NF_Y2])
         valve = pi_[e, PI_VALVE]
+        s_ = 0.0
+        if pf[e, PF_STRAT] > 0.0:
+            # scavenging: a share s_ of the outflow is pure, hot burned gas that the fresh charge
+            # pushes ahead of itself, for as long as the cylinder still holds some; the rest is
+            # the average of what is in the cylinder
+            s_ = pf[e, PF_STRAT] * min(y10 / 0.15, 1.0)
+            # the fresh gas that stays behind cannot end up colder than 300 K
+            Tburn = max(min(nf[n, NF_TBURN], (T0 - (1.0 - y10) * 300.0) / max(y10, 1e-3)), T0)
+            hout = (1.0 - s_) * enthalpy(TH, T0, y10, y20) + s_ * enthalpy(TH, Tburn, 1.0, 0.0)
+            y10, y20 = y10 + s_ * (1.0 - y10), (1.0 - s_) * y20
+            T0 = (1.0 - s_) * T0 + s_ * Tburn
+            R0 = TH[0, 12] + y10 * TH[1, 12] + y20 * TH[2, 12]
+            cp0 = gas(TH, T0, y10, y20)[1] + R0
         if kind == N_WALL:
             v, ps, rs = port_solve(pb, 300.0, 287.0, 1000.0, 0.0, 0.0, 0.0, rb, vb, pb, cb, Rb, 1000.0)
         else:
@@ -585,14 +598,7 @@ def couple(m, dt):
             ps += pf[e, PF_NOISE]
         if v > 0.0:
             z1, z2, Ts = y10, y20, T0
-            st = pf[e, PF_STRAT]
-            if st > 0.0:
-                # scavenging: part of the outflow is pure burned gas that the fresh charge pushes
-                # ahead of itself, for as long as the cylinder still holds some
-                q = st * (1.0 - z1 - z2) * min(z1 / 0.15, 1.0)
-                w = st * z2 * min(z1 / 0.15, 1.0)
-                z1, z2 = z1 + q + w, z2 - w
-            h0 = enthalpy(TH, T0, z1, z2)
+            h0 = hout if s_ > 0.0 else enthalpy(TH, T0, z1, z2)
         else:
             z1, z2, Ts = y1, y2, ps / (rs * Rb)
             h0 = enthalpy(TH, Ts, y1, y2) + 0.5 * v * v

@@ -248,6 +248,12 @@ def chambers(m, dt, da):
                     i = m.ports_i[e, PI_CELL]
                     yb, yf = m.W[W_Y1, i], m.W[W_Y2, i]
                     f += m.ports_f[e, PF_MDOT] * max(max(1.0 - yb - yf, 0.0) / (afr * lam) - yf, 0.0) * dt
+        elif mode == F_PREMIXED and ci[c, CI_CASE] >= 0:
+            # two-strokes burn what they trap but drink what flows through the transfer ports
+            for e in range(m.nodes_i[n, NI_P0], m.nodes_i[n, NI_P0] + m.nodes_i[n, NI_NP]):
+                if m.ports_f[e, PF_STRAT] == 0.0:
+                    x = m.ports_f[e, PF_MDOT]
+                    cf[c, CF_FUELACC] += dt * x * (m.W[W_Y2, m.ports_i[e, PI_CELL]] if x > 0.0 else nf[n, NF_Y2])
         elif mode == F_DIRECT and cf[c, CF_IVC] < a1 < cf[c, CF_IVC] + 40.0 and fuel_on:
             f = cf[c, CF_MAIR] / (afr * lam) * da / 40.0
         if f > 0.0:
@@ -268,7 +274,7 @@ def chambers(m, dt, da):
             cf[c, CF_RES] = nf[n, NF_M1] / mass
             cf[c, CF_MAIR] = mass - nf[n, NF_M1] - nf[n, NF_M2]
             cf[c, CF_VE] = cf[c, CF_MAIR] / (m.amb[2] * cf[c, CF_VDISP])
-            if ci[c, CI_COMB] != B_DIESEL:  # a diesel's quantity is set at injection
+            if ci[c, CI_COMB] != B_DIESEL and ci[c, CI_CASE] < 0:  # a diesel's quantity is set at injection
                 cf[c, CF_FUELCYC] = nf[n, NF_M2] if mode != F_DIRECT else cf[c, CF_MAIR] / (afr * lam)
             cf[c, CF_KNOCK] = 0.0
 
@@ -314,6 +320,9 @@ def chambers(m, dt, da):
 
         chamber_state(m, c, n)
         p = nf[n, NF_P]
+        # the burned gas expands on its own while fresh charge flows in underneath
+        nf[n, NF_TBURN] = (nf[n, NF_TBURN] * exp(nf[n, NF_R] / nf[n, NF_CP] * log(p / p_old)) if cf[c, CF_EVO] < a1 < cf[c, CF_IVC]
+                           else nf[n, NF_T])
         nf[n, NF_PDOT] = (p - p_old) / dt
         pback = pcase
         if ci[c, CI_CASE] >= 0:  # crankcase under the piston (two-strokes)
@@ -340,6 +349,8 @@ def chambers(m, dt, da):
             cf[c, CF_CA50OUT] = cf[c, CF_CA50]
             cf[c, CF_KNOCKOUT] = cf[c, CF_KNOCK]
             cf[c, CF_TEXH] = nf[n, NF_T]
+            if ci[c, CI_CASE] >= 0:
+                cf[c, CF_FUELCYC], cf[c, CF_FUELACC] = cf[c, CF_FUELACC], 0.0
             ci[c, CI_CYCLES] += 1
             if cf[c, CF_CA50SET] > 0.0 and cf[c, CF_CA50] < 900.0:
                 # self-tuning ignition: steer combustion phasing to the requested CA50
