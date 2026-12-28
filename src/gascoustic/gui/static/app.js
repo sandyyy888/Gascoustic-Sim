@@ -1,4 +1,5 @@
 import { FONT, PROBE_LIGHT, QUANTITY, num } from './palette.js';
+import { FieldView } from './field.js';
 import { Stage } from './stage.js';
 import { Spectrum, Strips, drawSweep } from './strips.js';
 
@@ -21,7 +22,7 @@ const strips = new Strips($('strips'), {
   scrub: (f, on) => { state.scrub = on; if (f != null) stage.phase = (((f - (strips.shift || 0)) % 1) + 1) % 1; },
 });
 const spectrum = new Spectrum($('spectrum'), $('spec-read'));
-let field = null; // 2D field view, loaded on demand
+let field = null; // the 2D view, made when first needed
 
 // --- connection -------------------------------------------------------------------------------
 function connect() {
@@ -45,7 +46,12 @@ function onBinary(buf) {
     head.db = new Float32Array(buf, o, head.n); state.level = head; showLevel();
     const m = state.project?.meta, per = m?.period, rpm = state.controls.__rpm;
     const shots = m?.rotors ? m.rotors : (m?.cylinders * 360) / (per || 720); spectrum.set(head, state.project?.kind === 'engine' && rpm ? (rpm / 60) * shots : 0);
-  } else if (type === 4) field?.frame(head, buf, o);
+  } else if (type === 4) {
+    if (!field?.active) return;
+    let k = o + head.w * head.h; k += (4 - (k % 4)) % 4;
+    head.traces = head.probes.map(() => { const t = new Float32Array(buf, k, head.trace); k += t.byteLength; return t; });
+    head.frames = 1; field.frame(head, buf, o); strips.setCapture(head);
+  }
 }
 
 function onJson(m) {
@@ -54,7 +60,9 @@ function onJson(m) {
     busy: () => { $('busy').hidden = false; $('busy').textContent = m.text; },
     ready: () => { $('busy').hidden = true; toast(null); $('dlg-library').close(); if (state.applying) { state.applying = false; $('dlg-edit').close(); } state.player?.port.postMessage('flush'); },
     project: () => openProject(m),
-    probes: () => { stage.probes = m.items; strips.gases = state.project.gases; strips.setProbes(m.items, state.project.quantities, state.listen); fillListen(); },
+    text: () => { state.project.text = m.text; $('yaml').value = m.text; },
+    hint: () => toast(m.text),
+    probes: () => { stage.probes = m.items; if (field) field.probes = m.items; strips.gases = state.project.gases; strips.setProbes(m.items, state.project.quantities, state.listen); fillListen(); },
     controls: () => showControls(m),
     listen: () => { state.listen = [m.kind, m.id]; strips.setListen(state.listen); fillListen(); state.player?.port.postMessage('flush'); },
     paused: () => { state.paused = m.value; $('btn-pause').setAttribute('aria-pressed', m.value); $('btn-pause').textContent = m.value ? 'Continue' : 'Pause'; },
@@ -68,7 +76,7 @@ function onJson(m) {
 }
 
 // --- project ------------------------------------------------------------------------------------
-async function openProject(p) {
+function openProject(p) {
   const fresh = state.project?.name !== p.name || state.project?.kind !== p.kind;
   state.project = p; state.listen = p.listen || ['mic', 0];
   document.title = `${p.name} – Gascoustic`; $('project-name').textContent = p.name;
@@ -76,9 +84,9 @@ async function openProject(p) {
   const isField = p.kind === 'field', engine = p.kind === 'engine';
   document.body.dataset.kind = p.kind;
   for (const id of ['colour-by', 'strobe-box', 'btn-freeze', 'stage-hint']) $(id).hidden = isField;
-  $('field-tools').hidden = !isField;
-  if (isField) { field ||= new (await import('./field.js')).FieldView($('stage'), $('legend'), $('field-tools'), $('strips'), $('tip'), send); field.open(p); stage.project = null; }
-  else { field?.close(); stage.setProject(p); stage.colourReady = false; strips.cap = null; strips.period = p.meta.period; strips.phase0 = p.meta.phases?.[0] || 0; }
+  $('field-tools').hidden = !isField; strips.cap = null; $('level').replaceChildren();
+  if (isField) { field ||= new FieldView($('stage'), $('legend'), $('field-tools'), $('tip'), send, probeMenu); stage.project = null; stage.cap = null; field.open(p); }
+  else { field?.close(); stage.setProject(p); stage.colourReady = false; strips.period = p.meta.period; strips.phase0 = p.meta.phases?.[0] || 0; }
   if (fresh) { state.sweeps = []; $('sweep-table').replaceChildren(); }
   const d = $('detail'); d.replaceChildren(new Option(`Auto (${p.rate / 1000} kHz)`, 'auto'), ...[16, 24, 32, 48, 64, 96].map((k) => new Option(`${k} kHz grid`, k * 1000))); d.value = p.detail; d.parentElement.hidden = isField;
   showNotes(p); showActions(p); fillListen();
@@ -98,7 +106,7 @@ function fillListen() {
   if (!s.value && s.options.length) s.selectedIndex = 0;
   const i = (stage.probes || []).findIndex((q) => q.id === state.listen[1]);
   spectrum.colour = state.listen[0] === 'probe' && i >= 0 ? PROBE_LIGHT[i] || '#545c5e' : '#16191a';
-  $('spec-title').textContent = state.listen[0] === 'probe' ? 'Spectrum at the probe' : 'Spectrum at the microphone';
+  $('spec-title').textContent = state.listen[0] === 'probe' ? `Spectrum at probe ${i + 1}` : 'Spectrum at the microphone';
 }
 
 // --- controls -------------------------------------------------------------------------------------
@@ -168,7 +176,7 @@ function showNotes(p) {
 // --- figures ----------------------------------------------------------------------------------------
 function showStatus(m) {
   const e = m.engine;
-  $('speed').textContent = state.paused ? 'paused' : m.speed >= 1 ? `${m.speed.toFixed(1)}× real time` : `${Math.round(m.speed * 100)} % of real time`;
+  $('speed').textContent = state.paused ? 'paused' : state.project?.kind === 'field' ? '' : m.speed >= 1 ? `${m.speed.toFixed(1)}× real time` : `${Math.round(m.speed * 100)} % of real time`;
   if (!e) return;
   state.controls.__rpm = e.rpm;
   const row = (label, v, u = '') => el('div', {}, el('dt', { textContent: label }), el('dd', {}, v, u ? ' ' : '', el('small', { textContent: u })));
@@ -183,11 +191,13 @@ function showStatus(m) {
 function showLevel() {
   const l = state.level; if (!l) return;
   const mic = state.listen[0] === 'mic';
-  $('level').replaceChildren(`${Math.round(mic ? l.dba : l.spl)} dB${mic ? '(A)' : ''}`, el('small', { textContent: mic ? 'at the microphone' : 'inside the pipe' }));
+  $('level').replaceChildren(`${Math.round(mic ? l.dba : l.spl)} dB${mic ? '(A)' : ''}`, el('small', { textContent: mic ? 'at the microphone' : state.project?.kind === 'field' ? 'at the probe' : 'inside the pipe' }));
 }
 function showActions(p) {
-  const box = $('actions'), rec = el('button', { textContent: 'Record' }); rec.onclick = () => $('dlg-record').showModal(); box.replaceChildren();
-  if (p.kind !== 'field') box.append(rec);
+  const box = $('actions'), isField = p.kind === 'field', rec = el('button', { textContent: isField ? 'Save recordings' : 'Record' }); box.replaceChildren(rec);
+  rec.onclick = () => { $('rec-files').replaceChildren(); $('rec-status').textContent = isField ? 'What the probes have recorded since the start:' : ''; $('dlg-record').showModal(); if (isField) send('field', { op: 'save' }); };
+  $('rec-title').textContent = rec.textContent;
+  for (const e of document.querySelectorAll('.not-field')) e.hidden = isField;
   if (p.kind === 'engine') { const s = el('button', { textContent: 'Power curve' }); s.onclick = () => { $('dlg-sweep').showModal(); showSweep(); }; box.append(s); }
 }
 
@@ -195,16 +205,16 @@ function showActions(p) {
 function probeMenu(h) {
   const m = $('probe-menu');
   if (!h) { m.hidden = true; return; }
-  const p = state.project, where = h.pipe ? `${h.pipe}, ${Math.round(h.x * 1000)} mm` : h.node, s = el('select');
+  const p = state.project, where = h.field ? h.label : h.pipe ? `${h.pipe}, ${Math.round(h.x * 1000)} mm` : h.node, s = el('select');
   s.setAttribute('aria-label', 'Quantity');
-  const skip = h.pipe ? [] : ['velocity', 'mach', 'mass_flow', 'total_pressure', 'dynamic_pressure', 'reynolds'];
+  const skip = h.pipe || h.field ? [] : ['velocity', 'mach', 'mass_flow', 'total_pressure', 'dynamic_pressure', 'reynolds'];
   for (const q of p.quantities) if (!skip.includes(q)) s.append(new Option(strips.name(q), q));
   const add = el('button', { className: 'primary', textContent: 'Add probe' }), no = el('button', { type: 'button', textContent: 'Cancel' });
   no.onclick = () => { m.hidden = true; };
-  m.onsubmit = (e) => { e.preventDefault(); send('probe_add', h.pipe ? { pipe: h.pipe, x: h.x, quantity: s.value } : { node: h.node, quantity: s.value }); m.hidden = true; };
+  m.onsubmit = (e) => { e.preventDefault(); send('probe_add', h.field ? { x: h.x, y: h.y, quantity: s.value } : h.pipe ? { pipe: h.pipe, x: h.x, quantity: s.value } : { node: h.node, quantity: s.value }); m.hidden = true; };
   m.replaceChildren(el('b', { textContent: where }), s, el('div', { className: 'row' }, add, no));
-  m.hidden = false; const v = stage.view;
-  m.style.left = `${Math.min(h.mx + 10, v.w - 226)}px`; m.style.top = `${Math.max(8, Math.min(h.my + 10, v.h - 126))}px`; s.focus();
+  m.hidden = false; const v = $('stage').getBoundingClientRect();
+  m.style.left = `${Math.min(h.mx + 10, v.width - 226)}px`; m.style.top = `${Math.max(8, Math.min(h.my + 10, v.height - 126))}px`; s.focus();
 }
 
 // --- jobs ---------------------------------------------------------------------------------------------
@@ -213,7 +223,7 @@ function showJob(m) {
   for (const b of document.querySelectorAll('.job-cancel')) b.hidden = !run;
   $('rec-start').disabled = $('sw-start').disabled = run;
   const text = run ? m.text : m.state === 'done' ? (m.what === 'render' ? 'Finished.' : 'Finished.') : m.state === 'failed' ? `Stopped: ${m.text}` : 'Stopped.';
-  $('rec-status').textContent = text; $('sw-status').textContent = text;
+  if (state.project?.kind !== 'field') { $('rec-status').textContent = text; $('sw-status').textContent = text; }
   if (m.files) $('rec-files').replaceChildren(...m.files.map((f) => { const a = el('a', { href: `${f.url}?download`, textContent: 'Save', download: f.name }), d = el('div', {}, el('span', { textContent: f.label + (f.dba ? `, ${f.dba} dB(A)` : '') }), a); if (f.name.endsWith('.wav')) d.append(el('audio', { controls: true, src: f.url })); return d; }));
 }
 function showSweep() {
@@ -243,7 +253,7 @@ async function toggleSound() {
 }
 const volume = () => (+$('volume').value / 100) ** 2;
 
-function toast(t, sticky) { const e = $('toast'); e.hidden = !t; e.textContent = t || ''; clearTimeout(e.timer); if (t && !sticky) e.timer = setTimeout(() => { e.hidden = true; }, 9000); }
+function toast(t, sticky) { const e = $('toast'); e.hidden = !t; e.textContent = t ? t[0].toUpperCase() + t.slice(1) : ''; clearTimeout(e.timer); if (t && !sticky) e.timer = setTimeout(() => { e.hidden = true; }, 9000); }
 
 // --- wiring -----------------------------------------------------------------------------------------------
 $('btn-listen').onclick = toggleSound;
@@ -272,7 +282,7 @@ $('yaml').onkeydown = (e) => { if (e.key === 'Tab' && !e.shiftKey) { e.preventDe
 $('rec-start').onclick = () => { $('rec-files').replaceChildren(); send('render', { seconds: +$('rec-seconds').value, rate: +$('rec-rate').value, rpm_from: $('rec-a').value || null, rpm_to: $('rec-b').value || null }); };
 $('sw-start').onclick = () => send('sweep', { start: +$('sw-a').value, stop: +$('sw-b').value, step: +$('sw-s').value });
 for (const b of document.querySelectorAll('.job-cancel')) b.onclick = () => send('cancel');
-for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => { if (state.paused && !$('rec-start').disabled && ['dlg-record', 'dlg-sweep'].includes(d.id)) send('pause', { value: false }); });
+for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => { if (state.paused && state.project?.kind !== 'field' && !$('rec-start').disabled && ['dlg-record', 'dlg-sweep'].includes(d.id)) send('pause', { value: false }); });
 document.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea, select, dialog')) return;
   if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); $('btn-pause').click(); }
@@ -287,7 +297,7 @@ if (matchMedia('(prefers-reduced-motion: reduce)').matches) { state.frozen = tru
 let last = performance.now();
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.1); last = now;
-  if (field?.active) field.draw();
+  if (field?.active) { field.draw(); if (strips.cap) strips.draw(0.9999); }
   else if (stage.project) {
     const c = stage.cap;
     if (c && !state.frozen && !state.scrub && !$('dlg-edit').open) stage.phase = (stage.phase + dt / cycleTime()) % 1;

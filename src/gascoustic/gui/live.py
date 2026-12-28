@@ -13,7 +13,7 @@ import traceback
 import numpy as np
 
 from ..audio.signal import Resampler, spl, spl_a
-from ..config import ConfigError, Project, load, parse_text, preset_names, read_text
+from ..config import ConfigError, Project, load, parse_text, preset_names, probe_line, read_text, replace_block
 from ..net import layout as L
 from ..net.simulation import SimulationError
 from ..session import UNITS, Session
@@ -30,6 +30,21 @@ def packed(kind, header: dict, *arrays):
     h = json.dumps(header).encode()
     h += b" " * (-(len(h) + 8) % 8)  # keep the arrays 8-byte aligned
     return struct.pack("<II", kind, len(h)) + h + b"".join(np.ascontiguousarray(a).tobytes() for a in arrays)
+
+
+def spectrum_message(x, fs, pad=0):
+    """Level against frequency on a logarithmic grid, plus the overall levels."""
+    x = x - x.mean()
+    w = np.hanning(x.size)
+    n = max(x.size, pad)
+    X = np.abs(np.fft.rfft(x * w, n)) * 2 / w.sum() / math.sqrt(2)
+    f = np.fft.rfftfreq(n, 1 / fs)
+    i = np.clip(np.searchsorted(f, SPEC_F), 0, len(X) - 1)
+    out = np.array([X[a:max(b, a + 1)].max() for a, b in zip(i[:-1], i[1:])])
+    db = 20 * np.log10(np.maximum(out, 1e-9) / 2e-5)
+    db[SPEC_F[:-1] > fs / 2] = -200
+    return packed(MSG_SPECTRUM, {"n": int(db.size), "f0": 20.0, "f1": 16000.0, "spl": float(spl(x)), "dba": float(spl_a(x, fs)),
+                                 "peak": float(np.abs(x).max())}, db.astype("<f4"))
 
 
 class AutoLevel:
@@ -73,8 +88,10 @@ class Live(threading.Thread):
             try:
                 self._commands()
                 if self.field is not None:
-                    if self.paused or not self.clients:
+                    if not self.clients:
                         time.sleep(0.03)
+                    elif self.paused:
+                        self.field.idle(self)
                     else:
                         self.field.step(self)
                     continue
@@ -115,7 +132,7 @@ class Live(threading.Thread):
             p = getattr(self, "_preset_cache", {}).get(n)
             if p is None:
                 text, _ = read_text(n)
-                name = next((ln[5:].strip() for ln in text.splitlines() if ln.startswith("name:")), n)
+                name = next((ln[5:].strip().strip("\"'") for ln in text.splitlines() if ln.startswith("name:")), n)
                 kind = "engine" if "\nengine:" in text else "field" if "\nfield:" in text else "other"
                 p = {"id": n, "name": name, "kind": kind}
                 self.__dict__.setdefault("_preset_cache", {})[n] = p
@@ -127,39 +144,41 @@ class Live(threading.Thread):
         self._open(text, stem, source)
 
     def do_apply(self, text):
-        self._open(text, getattr(self.project, "name", "untitled"), self.source, keep_probes=True)
+        self._open(text, getattr(self.project, "name", "untitled"), self.source)
 
     def do_restart(self):
-        self._open(self.text, "untitled", self.source, keep_probes=True)
+        if self.field is not None:
+            self.field.restart()
+            self.do_pause(False)
+            self._controls()
+        else:
+            self._open(self.text, "untitled", self.source)
 
-    def _open(self, text, stem, source, keep_probes=False):
+    def _open(self, text, stem, source):
         project = parse_text(text, stem)  # raises ConfigError before anything is torn down
         self.send({"type": "busy", "text": f"Preparing {project.name}"})
-        old = self.session
         if project.kind == "field":
             from .field_live import FieldLive
 
-            self.session = None
-            self.field = FieldLive(project, self)
+            self.field, self.session = FieldLive(project, self), None
         else:
-            if keep_probes and old is not None and not project.raw.get("probes"):
-                keep = []
-                for p in old.net.probes:
-                    try:
-                        project.net.locate({**p}) if p["node"] else project.net.get_pipe(p["pipe"])
-                        keep.append(p)
-                    except ValueError:
-                        pass
-                if keep:
-                    project.net.probes = keep
+            self.project = project
+            self._build(project)
             if self.field is not None:
                 self.field.close()
             self.field = None
-            self.project = project
-            self._build(project)
+            if self.listen[0] == "probe" and self.listen[1] not in {p["id"] for p in project.net.probes}:
+                self.listen = ("mic", 0)
+            if self.listen[0] == "mic" and not (isinstance(self.listen[1], int) and self.listen[1] < len(self.session.mics)):
+                self.listen = ("mic", 0)
         self.project, self.text, self.source = project, text, source
-        self.paused = False
+        self.do_pause(False)
         self._announce()
+
+    def save(self, key, lines):
+        """Keep the description complete: what is placed by hand is written into it."""
+        self.text = replace_block(self.text, key, lines)
+        self.send({"type": "text", "text": self.text})
 
     def _build(self, project, rate=None):
         from .._jit import FIRST_RUN
@@ -200,7 +219,9 @@ class Live(threading.Thread):
         self.slow_since = None
 
     def do_set(self, name, value):
-        if self.session:
+        if self.field is not None:
+            self.field.set(name, float(value))
+        elif self.session:
             self.session.sim.set(name, float(value))
 
     def do_mode(self, value):
@@ -232,10 +253,8 @@ class Live(threading.Thread):
         if self.session:
             self.send({"type": "busy", "text": "Changing the level of detail"})
             keep = self._control_values()
-            p = parse_text(self.text, self.project.name)
-            p.net.probes = self.session.net.probes
-            self.project = p
-            self._build(p)
+            self.project = parse_text(self.text, self.project.name)
+            self._build(self.project)
             for k, v in keep.items():
                 self.session.sim.set(k, v)
             self._announce()
@@ -243,7 +262,9 @@ class Live(threading.Thread):
     def _control_values(self):
         return {k: self.session.sim.get(k) for k in self.session.sim.controls}
 
-    def do_probe_add(self, quantity="pressure", pipe=None, x=0.0, node=None):
+    def do_probe_add(self, quantity="pressure", pipe=None, x=0.0, y=None, node=None):
+        if self.field is not None:
+            return self.field.probe_add(self, quantity, float(x), float(y))
         net = self.session.net
         used = {p["id"] for p in net.probes}
         k = 1
@@ -257,7 +278,9 @@ class Live(threading.Thread):
         net.probes.append(p)
         self._probes_changed()
 
-    def do_probe_move(self, id, pipe, x):
+    def do_probe_move(self, id, x, pipe=None, y=None):
+        if self.field is not None:
+            return self.field.probe_move(self, id, float(x), float(y))
         for p in self.session.net.probes:
             if p["id"] == id:
                 p["pipe"], p["node"], p["x"] = pipe, None, float(x)
@@ -265,6 +288,8 @@ class Live(threading.Thread):
         self._probes_changed()
 
     def do_probe_remove(self, id):
+        if self.field is not None:
+            return self.field.probe_remove(self, id)
         net = self.session.net
         net.probes = [p for p in net.probes if p["id"] != id]
         if self.listen == ("probe", id):
@@ -272,6 +297,8 @@ class Live(threading.Thread):
         self._probes_changed()
 
     def do_probe_quantity(self, id, quantity):
+        if self.field is not None:
+            return self.field.probe_quantity(self, id, quantity)
         for p in self.session.net.probes:
             if p["id"] == id and quantity in UNITS:
                 p["kind"] = quantity
@@ -279,6 +306,7 @@ class Live(threading.Thread):
 
     def _probes_changed(self):
         self.session.sim.set_probes()
+        self.save("probes", [probe_line(p) for p in self.session.net.probes])
         self.send({"type": "probes", "items": self._probe_items()})
         self.next_capture = 0.0
 
@@ -362,6 +390,9 @@ class Live(threading.Thread):
         self.send({"type": "ready"})
 
     def _controls(self):
+        if self.field is not None:
+            self.send({"type": "controls", "items": self.field.controls(), "mode": "dyno"})
+            return
         s = self.session
         m = s.sim.model
         items = []
@@ -471,18 +502,8 @@ class Live(threading.Thread):
         return block
 
     def _spectrum(self):
-        x, fs = self.recent, self.session.rate
-        if x.size < 1024:
-            return
-        w = np.hanning(x.size)
-        X = np.abs(np.fft.rfft((x - x.mean()) * w)) * 2 / w.sum() / math.sqrt(2)
-        f = np.fft.rfftfreq(x.size, 1 / fs)
-        i = np.clip(np.searchsorted(f, SPEC_F), 0, len(X) - 1)
-        out = np.array([X[a:max(b, a + 1)].max() for a, b in zip(i[:-1], i[1:])])
-        db = 20 * np.log10(np.maximum(out, 1e-9) / 2e-5)
-        db[SPEC_F[:-1] > fs / 2] = -200
-        self.send(packed(MSG_SPECTRUM, {"n": int(db.size), "f0": 20.0, "f1": 16000.0, "spl": float(spl(x)), "dba": float(spl_a(x, fs)),
-                                        "peak": float(np.abs(x - x.mean()).max())}, db.astype("<f4")))
+        if self.recent.size >= 1024:
+            self.send(spectrum_message(self.recent, self.session.rate))
 
     def _status(self):
         s = self.session
@@ -500,10 +521,8 @@ class Live(threading.Thread):
                 keep = self._control_values()
                 mode = s.sim.model.crank[L.X_MODE] if len(s.sim.model.cyl_i) else 0
                 self.send({"type": "busy", "text": "This computer needs a coarser grid for live sound; adjusting"})
-                p = parse_text(self.text, self.project.name)
-                p.net.probes = s.net.probes
-                self.project = p
-                self._build(p, float(lower))
+                self.project = parse_text(self.text, self.project.name)
+                self._build(self.project, float(lower))
                 for k, v in keep.items():
                     self.session.sim.set(k, v)
                 if mode:

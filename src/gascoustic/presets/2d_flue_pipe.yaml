@@ -1,0 +1,25 @@
+name: "Organ pipe from first principles"
+description: >
+  No instrument model at all, only air: a jet from a slit hits a sharp edge, starts to flutter, and
+  the closed pipe behind it locks the flutter to its own note. Give it about 10 ms to speak.
+gas: air
+field:
+  x: [-34 mm, 140 mm]
+  y: [-26 mm, 46 mm]
+  cell: 0.4 mm
+  walls:
+    - {x: [-34 mm, 134 mm], y: [-6 mm, -3 mm]}      # floor of the pipe
+    - {x: [-34 mm, 0 mm], y: [-3 mm, 14 mm]}        # block with the slit
+    - {x: [-34 mm, 0 mm], y: [11.4 mm, 13.8 mm], gas: true}
+    - {x: [-34 mm, 0 mm], y: [13.8 mm, 17 mm]}
+    - {shape: polygon, points: [[9 mm, 12.6 mm], [30 mm, 13.4 mm], [30 mm, 18 mm]]}   # the edge
+    - {x: [30 mm, 134 mm], y: [13.4 mm, 18 mm]}     # roof
+    - {x: [128 mm, 134 mm], y: [-6 mm, 18 mm]}      # closed end
+    - {shape: polygon, points: [[9 mm, 12.6 mm], [30 mm, 13.4 mm], [30 mm, 12.2 mm]]}
+  sources:
+    - {x: [-34 mm, -32 mm], y: [11.4 mm, 13.8 mm], velocity: [32 m/s, 0 m/s], ramp: 1.5 ms}
+  show: vorticity
+  duration: 25 ms
+probes:
+  - {id: end, at: [124 mm, 5 mm], label: Pressure at the closed end}
+  - {id: outside, at: [20 mm, 38 mm], label: Sound outside}

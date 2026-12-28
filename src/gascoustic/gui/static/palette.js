@@ -21,6 +21,9 @@ export const MAPS = {
   // sequential heat: cold steel to white hot
   T: ramp([REST, '#7c4a2c', '#c0561d', '#ec7a35', '#ffb27d', '#fff0df']),
   y: ramp([REST, '#5f5a86', '#8172cf', '#a99bf2', '#dcd6ff']),
+  // only in 2D: speed without direction, and density edges in black and white like the photographs
+  v: ramp([REST, '#2f6f66', '#239b85', '#7fd2be', '#e4f8f2']),
+  s: ramp([REST, '#6d777c', '#9aa5a9', '#cdd5d7', '#ffffff']),
 };
 
 export function scaleFor(kind, lo, hi) {
@@ -30,7 +33,7 @@ export function scaleFor(kind, lo, hi) {
     case 'sound': case 'dynamic_pressure': return m >= 2000 ? { k: 1e-3, o: 0, unit: 'kPa' } : { k: 1, o: 0, unit: 'Pa' };
     case 'temperature': return { k: 1, o: -273.15, unit: '°C' };
     case 'density': return { k: 1, o: 0, unit: 'kg/m³' };
-    case 'velocity': case 'sound_speed': return { k: 1, o: 0, unit: 'm/s' };
+    case 'velocity': case 'velocity_x': case 'velocity_y': case 'sound_speed': return { k: 1, o: 0, unit: 'm/s' };
     case 'mass_flow': return { k: 1e3, o: 0, unit: 'g/s' };
     case 'gas1': case 'gas2': return { k: 100, o: 0, unit: '%' };
     case 'reynolds': return m >= 1e4 ? { k: 1e-3, o: 0, unit: 'thousand' } : { k: 1, o: 0, unit: '' };
@@ -40,7 +43,7 @@ export function scaleFor(kind, lo, hi) {
 export const QUANTITY = {
   pressure: 'Pressure', sound: 'Sound pressure', temperature: 'Temperature', density: 'Density', velocity: 'Velocity', mach: 'Mach number',
   mass_flow: 'Mass flow', total_pressure: 'Total pressure', sound_speed: 'Speed of sound', gas1: 'Gas 1 share', gas2: 'Gas 2 share',
-  dynamic_pressure: 'Dynamic pressure', reynolds: 'Reynolds number',
+  dynamic_pressure: 'Dynamic pressure', reynolds: 'Reynolds number', velocity_x: 'Velocity, left to right', velocity_y: 'Velocity, upwards',
 };
 export function num(v) {
   if (v == null || !isFinite(v)) return 'n/a';

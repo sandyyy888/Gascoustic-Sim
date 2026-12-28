@@ -81,6 +81,30 @@ def parse_text(text: str, stem="untitled") -> Project:
     return build_project(data, stem)
 
 
+def replace_block(text: str, key: str, lines: list[str]) -> str:
+    """Swap one top-level list of a description for new entries, leaving everything else, comments
+    included, as the user wrote it."""
+    src = text.rstrip("\n").split("\n")
+    a = next((i for i, ln in enumerate(src) if ln.startswith(f"{key}:")), None)
+    new = [f"{key}:"] + [f"  - {ln}" for ln in lines] if lines else [f"{key}: []"]
+    if a is None:
+        return "\n".join(src + new) + "\n"
+    b = a + 1
+    while b < len(src) and (not src[b].strip() or src[b][0] in " \t-#"):
+        b += 1
+    while b > a + 1 and (not src[b - 1].strip() or src[b - 1].startswith("#")):
+        b -= 1  # a comment or blank line in front of the next block belongs to that block
+    return "\n".join(src[:a] + new + src[b:]) + "\n"
+
+
+def probe_line(p: dict) -> str:
+    """A pipe or node probe the way it is written in a description."""
+    import json
+
+    where = f"pipe: {json.dumps(p['pipe'])}, x: {p['x'] * 1e3:.1f} mm" if p.get("pipe") else f"node: {json.dumps(p['node'])}"
+    return f"{{id: {json.dumps(p['id'])}, {where}, quantity: {p['kind']}, label: {json.dumps(p['label'], ensure_ascii=False)}}}"
+
+
 def build_project(data: dict, stem="untitled") -> Project:
     s = Spec(data)
     name, desc = str(s.raw("name", stem)), str(s.raw("description", "")).strip()
@@ -97,7 +121,7 @@ def build_project(data: dict, stem="untitled") -> Project:
     }
     settings.done()
     if "field" in data:
-        for k in ("field", "microphones", "probes", "ambient", "gas"):
+        for k in ("field", "probes", "strokes", "ambient", "gas"):
             s.raw(k)
         s.done()
         return Project(name, desc, "field", data, settings=opts, field2d=data)
@@ -133,7 +157,7 @@ def build_project(data: dict, stem="untitled") -> Project:
         net.loss_modes = opts["loss_modes"]
     net.mixing = opts["mixing"]
     net.flow_noise = opts["flow_noise"] if kind == "engine" else 0.0
-    add_probes(net, s.raw("probes", []), kind)
+    add_probes(net, s.raw("probes"), kind)
     mics = s.raw("microphones", [])
     auto = parse_automation(s.raw("automation", []), net)
     notes = {str(k): {str(c): parse(x, "number", f"notes.{k}.{c}") for c, x in v.items()} for k, v in (s.raw("notes", {}) or {}).items()}
@@ -334,7 +358,7 @@ def add_probes(net, items, kind):
         q = p.choice("quantity", QUANTITIES, "pressure")
         net.probe(id, pipe=pipe and str(pipe), x=x, node=node, kind=q, label=str(p.raw("label", id)))
         p.done()
-    if not net.probes and kind == "engine":
+    if items is None and kind == "engine":
         first = net.cylinders[0]["node"]
         net.probe("cylinder", node=first, label="Cylinder 1 pressure")
         net.probe("exhaust_port", pipe="exhaust1", x=0.03, label="Exhaust port 1")

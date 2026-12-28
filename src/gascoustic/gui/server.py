@@ -87,6 +87,8 @@ def make_app(config=None, host="127.0.0.1", port=8765):
         return web.FileResponse(static / "index.html")
 
     async def recording(request):
+        if RenderJob.folder is None:
+            raise web.HTTPNotFound()
         f = (RenderJob.folder / request.match_info["take"] / request.match_info["name"]).resolve()
         if RenderJob.folder.resolve() not in f.parents or not f.is_file():
             raise web.HTTPNotFound()

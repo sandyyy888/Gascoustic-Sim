@@ -45,7 +45,7 @@ export class Strips {
 
   span() { // x axis of the capture: crank degrees or milliseconds
     const c = this.cap;
-    return c.engine ? [0, this.period || 720] : [0, (c.frames / c.rate) * 1000];
+    return c.span || (c.engine ? [0, this.period || 720] : [0, (c.frames / c.rate) * 1000]);
   }
 
   draw(phase) {
@@ -78,9 +78,11 @@ export class Strips {
       }
       g.strokeStyle = r.colour; g.lineWidth = 1.8; g.lineJoin = 'round'; g.beginPath();
       const i0 = c.engine ? Math.round((1 - shift) * n) % n : 0;
-      for (let i = 0; i < n; i++) { const x = X(i / n), yy = Y(y[(i + i0) % n]); i ? g.lineTo(x, yy) : g.moveTo(x, yy); }
+      let pen = false; // a probe placed later has no values at the start
+      for (let i = 0; i < n; i++) { const v = y[(i + i0) % n]; if (v !== v) { pen = false; continue; } const x = X(i / n), yy = Y(v); pen ? g.lineTo(x, yy) : g.moveTo(x, yy); pen = true; }
       g.stroke();
       const j = (Math.floor(f0 * n) + i0) % n, px = X(f0), v = y[j];
+      if (v !== v) continue;
       g.strokeStyle = INK; g.lineWidth = 1; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, h); g.stroke();
       g.fillStyle = PAPER; g.beginPath(); g.arc(px, Y(v), 5.5, 0, 7); g.fill(); g.fillStyle = r.colour; g.beginPath(); g.arc(px, Y(v), 3.6, 0, 7); g.fill();
       const txt = `${num(v * S.k + S.o)} ${S.unit}`.trim(); g.font = `500 14px ${FONT}`; const tw = g.measureText(txt).width, left = px + tw + 22 > w;
@@ -92,7 +94,12 @@ export class Strips {
       const [g, w] = fit(this.axis), [a, b] = this.span();
       g.clearRect(0, 0, w, 24); g.font = `400 12.5px ${FONT}`; g.fillStyle = INK2; g.textBaseline = 'middle';
       const T = c.engine ? Array.from({ length: Math.floor(b / 90) + 1 }, (_, i) => i * 90) : ticks(a, b, 8);
-      for (const t of T) { const x = PAD_L + ((t - a) / (b - a)) * (w - PAD_L - PAD_R); g.textAlign = t === a ? 'left' : t >= b * 0.999 ? 'right' : 'center'; if (x < w - 84 || t >= b * 0.999) g.fillText(t >= b * 0.999 ? (c.engine ? `${b}° crank` : `${tickText(t, T)} ms`) : c.engine ? `${t}°` : tickText(t, T), x, 11); }
+      for (const t of T) {
+        const x = PAD_L + ((t - a) / (b - a)) * (w - PAD_L - PAD_R), end = t >= b * 0.999;
+        if (c.engine) { g.textAlign = t === a ? 'left' : end ? 'right' : 'center'; if (x < w - 84 || end) g.fillText(end ? `${b}° crank` : `${t}°`, x, 11); }
+        else if (x < w - 46) { g.textAlign = x < PAD_L + 12 ? 'left' : 'center'; g.fillText(tickText(t, T), x, 11); }
+      }
+      if (!c.engine) { g.textAlign = 'right'; g.fillText('ms', w - PAD_R, 11); }
     }
   }
 }

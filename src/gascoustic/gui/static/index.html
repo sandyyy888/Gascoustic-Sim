@@ -79,15 +79,15 @@
   <textarea id="yaml" spellcheck="false" aria-label="Description in YAML"></textarea>
   <p id="edit-error" role="alert"></p>
   <div class="row"><button type="button" id="edit-apply" class="primary">Apply</button><button type="button" id="edit-save">Download file</button><span class="quiet">Units are allowed everywhere: 86 mm, 1.2 bar, 90 degC.</span></div></form></dialog>
-<dialog id="dlg-record"><form method="dialog"><header><h2>Record</h2><button value="x" aria-label="Close">Close</button></header>
-  <p class="quiet">Calculates a clean recording at full detail, however long it takes. All microphones and probes are saved.</p>
-  <div class="grid2">
+<dialog id="dlg-record"><form method="dialog"><header><h2 id="rec-title">Record</h2><button value="x" aria-label="Close">Close</button></header>
+  <p class="quiet not-field">Calculates a clean recording at full detail, however long it takes. All microphones and probes are saved.</p>
+  <div class="grid2 not-field">
     <label class="field">Length in seconds <input id="rec-seconds" type="number" min="0.5" max="60" step="0.5" value="4"></label>
     <label class="field">Detail <select id="rec-rate"><option value="32000">32 kHz grid, quick</option><option value="48000" selected>48 kHz grid</option><option value="96000">96 kHz grid, 4 times slower</option></select></label>
     <label class="field engine-only">From rpm <input id="rec-a" type="number" step="100"></label>
     <label class="field engine-only">To rpm <input id="rec-b" type="number" step="100"></label>
   </div>
-  <div class="row"><button type="button" id="rec-start" class="primary">Start recording</button><button type="button" class="job-cancel" hidden>Stop</button></div>
+  <div class="row not-field"><button type="button" id="rec-start" class="primary">Start recording</button><button type="button" class="job-cancel" hidden>Stop</button></div>
   <progress id="rec-progress" max="1" value="0" hidden></progress><p id="rec-status" role="status" class="quiet"></p>
   <div id="rec-files"></div></form></dialog>
 <dialog id="dlg-sweep"><form method="dialog"><header><h2>Power curve</h2><button value="x" aria-label="Close">Close</button></header>

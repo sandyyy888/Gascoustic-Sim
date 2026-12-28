@@ -1,0 +1,20 @@
+name: "Tailpipe blast: shock and vortex ring"
+description: >
+  Hot gas at 2.5 bar is let go inside an open pipe. A shock leaves the end, a wave of suction runs
+  back in, and the gas rolls up into a ring. Axisymmetric, so this is truly three-dimensional.
+gas: air
+field:
+  x: [0 mm, 260 mm]
+  y: [0 mm, 90 mm]
+  cell: 0.5 mm
+  axisymmetric: true
+  walls:
+    - {x: [0 mm, 90 mm], y: [20 mm, 23 mm]}
+  borders: {left: open, right: open, top: open, bottom: axis}
+  initial:
+    - {x: [0 mm, 45 mm], y: [0 mm, 20 mm], pressure: 2.5 bar, temperature: 900 K, dye: 1}
+  show: schlieren
+  duration: 1.2 ms
+probes:
+  - {id: outside, at: [180 mm, 60 mm], label: 9 cm from the opening}
+  - {id: inside, at: [60 mm, 5 mm], label: Inside the pipe}

@@ -35,7 +35,7 @@ class Job(threading.Thread):
 class RenderJob(Job):
     """Record the microphones (and all probes) at any level of detail."""
 
-    folder = Path(tempfile.gettempdir()) / "gascoustic_recordings"
+    folder: Path | None = None  # temporary, one per run of the program
     count = 0
 
     def __init__(self, live, text, seconds, rate, rpm_from, rpm_to):
@@ -45,11 +45,19 @@ class RenderJob(Job):
         self.a = None if rpm_from in (None, "") else float(rpm_from)
         self.b = None if rpm_to in (None, "") else float(rpm_to)
         self.controls = live._control_values() if live.session else {}
-        self.probes = [dict(p) for p in live.session.net.probes] if live.session else []
+
+    @classmethod
+    def new_folder(cls):
+        """A fresh folder for recordings and the address the browser finds it under."""
+        if cls.folder is None:
+            cls.folder = Path(tempfile.mkdtemp(prefix="gascoustic_"))
+        cls.count += 1
+        d = cls.folder / f"take_{cls.count}"
+        d.mkdir()
+        return d, f"/recordings/take_{cls.count}"
 
     def work(self):
         p = parse_text(self.text)
-        p.net.probes = self.probes
         s = Session(p, self.rate)
         for k, v in self.controls.items():
             s.sim.set(k, v, now=True)
@@ -72,26 +80,24 @@ class RenderJob(Job):
             t += dt
             self.progress(t / self.seconds, f"{t:.1f} of {self.seconds:g} s")
         b = Block.join(blocks)
-        RenderJob.count += 1
-        d = self.folder / f"take_{RenderJob.count}"
-        d.mkdir(parents=True, exist_ok=True)
+        d, url = self.new_folder()
         files = []
         for i, m in enumerate(s.mics):
             write_wav(d / f"{m.id}.wav", Resampler(b.rate, 48000)(b.mics[i]), 48000)
-            files.append({"name": f"{m.id}.wav", "label": m.label, "url": f"/recordings/take_{RenderJob.count}/{m.id}.wav",
+            files.append({"name": f"{m.id}.wav", "label": m.label, "url": f"{url}/{m.id}.wav",
                           "dba": round(spl_a(b.mics[i], b.rate), 1)})
-        if self.probes:
+        if p.net.probes:
             cols, names = [b.t], ["time_s"]
             if engine:
                 cols += [b.crank[:, 0], b.crank[:, 1]]
                 names += ["crank_deg", "rpm"]
-            for q in self.probes:
+            for q in p.net.probes:
                 y, u = s.probe_signal(b, q["id"])
                 cols.append(y)
                 names.append(f"{q['label'].replace(',', '')} {q['kind']}" + (f" [{u}]" if u else ""))
             k = max(1, len(b.t) // 200000)
             np.savetxt(d / "probes.csv", np.column_stack(cols)[::k], delimiter=",", header=",".join(names), comments="", fmt="%.7g")
-            files.append({"name": "probes.csv", "label": "All probes as a table", "url": f"/recordings/take_{RenderJob.count}/probes.csv"})
+            files.append({"name": "probes.csv", "label": "All probes as a table", "url": f"{url}/probes.csv"})
         self.live.send({"type": "job", "state": "done", "what": "render", "files": files})
 
 

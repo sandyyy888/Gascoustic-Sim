@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .progress import Progress
 from .units import ConfigError, parse
 
 
@@ -119,6 +120,7 @@ def cmd_render(args):
     secs = args.seconds or project.settings["duration"] or 3.0
     blocks, done = [], 0.0
     sweep = args.rpm and ":" in args.rpm
+    show = Progress()
     while done < secs - 1e-9:
         dt = min(0.05, secs - done)
         if sweep:
@@ -127,8 +129,8 @@ def cmd_render(args):
         blocks.append(s.run(dt))
         done += dt
         el = time.time() - t0
-        print(f"\r  {done:5.2f} / {secs:g} s   ({(w + done) / el:.2f} x real time)", end="", flush=True, file=sys.stderr)
-    print(file=sys.stderr)
+        show(done / secs, f"{done:5.2f} / {secs:g} s   ({(w + done) / el:.2f} x real time)")
+    show.done()
     from .session import Block
 
     b = Block.join(blocks)
