@@ -1,0 +1,37 @@
+name: Inline-four 2.0 L, boosted
+description: >
+  The two-litre with 1.1 bar of boost, lower compression and later combustion to keep it from
+  knocking. The charger is an ideal supply of cooled compressed air: there is no compressor map, no
+  turbine in the exhaust and no lag, and its drive power is not subtracted.
+engine:
+  type: four-stroke
+  layout: inline
+  cylinders: 4
+  bore: 82.5 mm
+  stroke: 92.8 mm
+  rod: 144 mm
+  compression_ratio: 9.5
+  firing_order: [1, 3, 4, 2]
+  octane: 98
+  redline: 6500 rpm
+  idle: 800 rpm
+  intake_valves:  {count: 2, diameter: 34 mm, lift: 10 mm, opens: 5 deg, closes: 40 deg}
+  exhaust_valves: {count: 2, diameter: 28 mm, lift: 9.5 mm, opens: 45 deg, closes: 5 deg}
+  combustion: {lambda: 0.88, ca50: 18 deg, fueling: direct}
+intake:
+  boost: 1.1 bar
+  charge_temperature: 45 degC
+  runner: {length: 220 mm, diameter: 40 mm}
+  plenum: 2.5 L
+  throttle: 60 mm
+  duct: {length: 300 mm, diameter: 65 mm}
+  airbox: 5 L
+exhaust:
+  port: {length: 70 mm, diameter: 34 mm}
+  headers: {style: 4-1, primary: {length: 250 mm, diameter: 38 mm}}
+  system:
+    - catalyst: {length: 100 mm, diameter: 120 mm}
+    - pipe: {length: 1.5 m, diameter: 70 mm, bends: 90 deg}
+    - muffler: {type: absorptive, length: 450 mm, shell: 170 mm, core: 70 mm}
+    - pipe: {length: 0.5 m, diameter: 70 mm}
+run: {rpm: 3000 rpm, throttle: 1.0}

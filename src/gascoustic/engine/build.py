@@ -287,11 +287,19 @@ class EngineBuilder:
         cars = {"wall_temperature": Tr, "roughness": 1e-5, "group": "intake"}
         dth = s.length("throttle", 0.75 * some["di"] * math.sqrt(max(n, 1)) if kind == "plenum" else some["di"])
         xr = -0.20 - span(L_)
+        # boost: the engine breathes from a pressurised, intercooled supply (an ideal charger)
+        boost, Tc = s.get("boost", "pressure", 0.0, 0), s.positive("charge_temperature", "temperature", 318.15)
+        air = {}
+        source = "ambient"
+        if boost > 0:
+            slot = net.control("boost", 1.0, 0.0, 1.5, "Boost pressure", "bar", boost / 1e5)
+            source, air = net.node("charger", "atmosphere", p=self.p0 + boost, T=Tc, blow=(slot, boost, self.p0)), {"radiation": "none"}
+            net.meta["boost"] = boost
         if kind == "individual":
             for c, d in self.cyl.items():
                 v = self.throttle_valve(dth) if throttled else -1
                 # throttle sits just behind the bellmouth: a tiny junction separates it from the runner
-                top = net.pipe(f"trumpet{c}", "ambient", End(net.node(f"itb{c}", "volume", V=1.2e-4, pos=[xr, d["y"]]), valve=v),
+                top = net.pipe(f"trumpet{c}", End(source, **air), End(net.node(f"itb{c}", "volume", V=1.2e-4, pos=[xr, d["y"]]), valve=v),
                                length=0.06, diameter=[dth * 1.15, dth], **cars)
                 top.path = [[xr - 0.16, d["y"]], [xr, d["y"]]]
                 p = net.pipe(f"intake{c}", End(f"itb{c}", loss=0.02), self.intake_end(d),
@@ -326,10 +334,10 @@ class EngineBuilder:
                 p = net.pipe(f"duct{tag}", End(ab, loss=0.2), End(pl, valve=v), length=Ld, diameter=Dd, **cars)
                 p.path = [[x1, yc], [xr - 0.08, yc]]
                 x2 = x1 - 0.24 - span(Ls)
-                p = net.pipe(f"snorkel{tag}", End("ambient", loss=0.2), End(ab), length=Ls, diameter=Ds, **cars)
+                p = net.pipe(f"snorkel{tag}", End(source, loss=0.2, **air), End(ab), length=Ls, diameter=Ds, **cars)
                 p.path = [[x2, yc], [x1 - 0.24, yc]]
             else:
-                p = net.pipe(f"duct{tag}", End("ambient", loss=0.2), End(pl, valve=v), length=Ld, diameter=Dd, **cars)
+                p = net.pipe(f"duct{tag}", End(source, loss=0.2, **air), End(pl, valve=v), length=Ld, diameter=Dd, **cars)
                 p.path = [[x1, yc], [xr - 0.08, yc]]
 
     # --- exhaust ---------------------------------------------------------------------------------

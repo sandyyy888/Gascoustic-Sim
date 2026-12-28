@@ -14,7 +14,6 @@ with a general caloric equation of state. One flux evaluation per step, stable t
 from math import exp, log, sqrt
 
 import numba as nb
-import numpy as np
 
 from .._jit import FAST, INLINE
 from .layout import *  # noqa: F401,F403  (column numbers)

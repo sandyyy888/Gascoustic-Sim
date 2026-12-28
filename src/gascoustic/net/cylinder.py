@@ -360,7 +360,7 @@ def chambers(m, dt, da):
 
 @nb.njit(**FAST)
 def knock_integral(m, dt):
-    """Livengood-Wu autoignition integral with the Douglas-Eyzat delay (reported, not applied)."""
+    """Livengood-Wu autoignition integral with the Douaud-Eyzat delay (reported, not applied)."""
     cf, ci, nf = m.cyl_f, m.cyl_i, m.nodes_f
     for c in range(ci.shape[0]):
         if ci[c, CI_COMB] == B_DIESEL or not ci[c, CI_FIRED] or cf[c, CF_CA50] < 900.0:

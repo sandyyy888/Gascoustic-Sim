@@ -70,6 +70,19 @@ def test_engine_session():
     with_client("single_450", story)
 
 
+def test_page_opened_during_a_pause():
+    async def story(client, port):
+        a = await client.ws_connect("/ws")
+        await until(a, lambda d: d["type"] == 2)
+        await a.send_str(json.dumps({"cmd": "pause", "value": True}))
+        await until(a, lambda d: d["type"] == "paused" and d["value"])
+        b = await client.ws_connect("/ws")
+        assert (await until(b, lambda d: d["type"] == "paused"))["value"] is True
+        assert (await until(b, lambda d: d["type"] == 2))["head"]["snaps"] > 20
+
+    with_client("bottle", story)
+
+
 def test_field_session():
     async def story(client, port):
         ws = await client.ws_connect("/ws")

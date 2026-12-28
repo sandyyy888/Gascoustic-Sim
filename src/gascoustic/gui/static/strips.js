@@ -94,10 +94,14 @@ export class Strips {
       const [g, w] = fit(this.axis), [a, b] = this.span();
       g.clearRect(0, 0, w, 24); g.font = `400 12.5px ${FONT}`; g.fillStyle = INK2; g.textBaseline = 'middle';
       const T = c.engine ? Array.from({ length: Math.floor(b / 90) + 1 }, (_, i) => i * 90) : ticks(a, b, 8);
+      let edge = 0; // right end of the last label, so that labels never touch
       for (const t of T) {
         const x = PAD_L + ((t - a) / (b - a)) * (w - PAD_L - PAD_R), end = t >= b * 0.999;
         if (c.engine) { g.textAlign = t === a ? 'left' : end ? 'right' : 'center'; if (x < w - 84 || end) g.fillText(end ? `${b}° crank` : `${t}°`, x, 11); }
-        else if (x < w - 46) { g.textAlign = x < PAD_L + 12 ? 'left' : 'center'; g.fillText(tickText(t, T), x, 11); }
+        else {
+          const s = tickText(t, T), half = g.measureText(s).width / 2, at = Math.max(x, half + 2);
+          if (at - half > edge + 10 && x < w - 46) { g.textAlign = 'center'; g.fillText(s, at, 11); edge = at + half; }
+        }
       }
       if (!c.engine) { g.textAlign = 'right'; g.fillText('ms', w - PAD_R, 11); }
     }
@@ -111,6 +115,7 @@ export class Spectrum {
     canvas.onpointerleave = () => { this.hx = null; this.draw(); };
   }
   set(d, firing) { this.d = d; this.firing = firing; this.draw(); }
+  clear() { this.d = null; this.top = null; this.read.textContent = ''; const [g, w, h] = fit(this.canvas); g.clearRect(0, 0, w, h); }
   draw() {
     const d = this.d;
     if (!d || !this.canvas.offsetParent) return;

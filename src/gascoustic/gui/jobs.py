@@ -96,7 +96,7 @@ class RenderJob(Job):
                 cols.append(y)
                 names.append(f"{q['label'].replace(',', '')} {q['kind']}" + (f" [{u}]" if u else ""))
             k = max(1, len(b.t) // 200000)
-            np.savetxt(d / "probes.csv", np.column_stack(cols)[::k], delimiter=",", header=",".join(names), comments="", fmt="%.7g")
+            np.savetxt(d / "probes.csv", np.column_stack(cols)[::k], delimiter=",", header=",".join(names), comments="", fmt="%.7g", encoding="utf-8")
             files.append({"name": "probes.csv", "label": "All probes as a table", "url": f"{url}/probes.csv"})
         self.live.send({"type": "job", "state": "done", "what": "render", "files": files})
 

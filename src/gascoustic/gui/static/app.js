@@ -65,7 +65,7 @@ function onJson(m) {
     probes: () => { stage.probes = m.items; if (field) field.probes = m.items; strips.gases = state.project.gases; strips.setProbes(m.items, state.project.quantities, state.listen); fillListen(); },
     controls: () => showControls(m),
     listen: () => { state.listen = [m.kind, m.id]; strips.setListen(state.listen); fillListen(); state.player?.port.postMessage('flush'); },
-    paused: () => { state.paused = m.value; $('btn-pause').setAttribute('aria-pressed', m.value); $('btn-pause').textContent = m.value ? 'Continue' : 'Pause'; },
+    paused: () => { state.paused = m.value; $('btn-pause').setAttribute('aria-pressed', m.value); $('btn-pause').textContent = m.value ? 'Continue' : 'Pause'; $('speed').textContent = m.value ? 'paused' : ''; },
     status: () => showStatus(m),
     error: () => { $('busy').hidden = true; if (state.applying) { $('edit-error').textContent = m.text; state.applying = false; } else toast(m.text); },
     job: () => showJob(m),
@@ -84,7 +84,7 @@ function openProject(p) {
   const isField = p.kind === 'field', engine = p.kind === 'engine';
   document.body.dataset.kind = p.kind;
   for (const id of ['colour-by', 'strobe-box', 'btn-freeze', 'stage-hint']) $(id).hidden = isField;
-  $('field-tools').hidden = !isField; strips.cap = null; $('level').replaceChildren();
+  $('field-tools').hidden = !isField; strips.cap = null; $('level').replaceChildren(); $('speed').textContent = ''; spectrum.clear();
   if (isField) { field ||= new FieldView($('stage'), $('legend'), $('field-tools'), $('tip'), send, probeMenu); stage.project = null; stage.cap = null; field.open(p); }
   else { field?.close(); stage.setProject(p); stage.colourReady = false; strips.period = p.meta.period; strips.phase0 = p.meta.phases?.[0] || 0; }
   if (fresh) { state.sweeps = []; $('sweep-table').replaceChildren(); }
@@ -294,18 +294,22 @@ document.addEventListener('keyup', (e) => { if (e.key === 'ArrowUp' && $('pedal'
 // slow motion: the slider runs from "one cycle in 30 s" to "one cycle in 0.5 s"
 const cycleTime = () => 30 * (0.5 / 30) ** (+$('strobe').value / 100);
 if (matchMedia('(prefers-reduced-motion: reduce)').matches) { state.frozen = true; $('btn-freeze').setAttribute('aria-pressed', 'true'); }
-let last = performance.now();
+let last = performance.now(), cost = 0, skip = false, touched = true, drawn = 0;
+for (const k of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'resize']) window.addEventListener(k, () => { touched = true; }, { passive: true, capture: true });
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.1); last = now;
-  if (field?.active) { field.draw(); if (strips.cap) strips.draw(0.9999); }
+  requestAnimationFrame(frame);
+  // where drawing is slow, every second picture will do: the sound comes first
+  if (cost > 5 && (skip = !skip)) return;
+  const dt = Math.min((now - last) / 1000, 0.1); last = now; const t0 = performance.now();
+  if (field?.active) { if (field.draw() && strips.cap) strips.draw(0.9999); }
   else if (stage.project) {
     const c = stage.cap;
     if (c && !state.frozen && !state.scrub && !$('dlg-edit').open) stage.phase = (stage.phase + dt / cycleTime()) % 1;
     if (c) $('strobe-out').textContent = `1 : ${num(Math.round(cycleTime() / (c.frames / c.rate)))}`;
     $('strobe').style.setProperty('--fill', `${$('strobe').value}%`);
-    stage.draw(); if (c) strips.draw(stage.phase);
+    if (!state.frozen || state.scrub || touched || now - drawn > 100) { stage.draw(); if (c) strips.draw(stage.phase); touched = false; drawn = now; }
   }
-  requestAnimationFrame(frame);
+  cost += (performance.now() - t0 - cost) * 0.05;
 }
 document.fonts.load(`500 14px ${FONT}`).finally(() => requestAnimationFrame(frame));
 window.addEventListener('resize', () => { if (stage.cap) stage.drawLegend(); showSweep(); });

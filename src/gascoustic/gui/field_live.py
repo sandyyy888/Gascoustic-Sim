@@ -6,10 +6,10 @@ import json
 import math
 import time
 
+import numba as nb
 import numpy as np
 
 from ..audio.signal import write_wav
-from ..config import replace_block
 from ..field2d.cli import resample_uniform
 from ..field2d.picture import auto_range, to_index
 from ..field2d.sim import PROBE_QUANTITIES, VIEWS, FieldSim
@@ -87,6 +87,7 @@ class FieldLive:
 
         if FIRST_RUN and not getattr(Live, "_compiled2d", False):
             live.send({"type": "busy", "text": "First start: compiling the 2D solver for this computer (up to a minute, only once)"})
+        nb.set_num_threads(max(1, nb.config.NUMBA_NUM_THREADS - 1))  # one core stays free for the browser
         self.sim = FieldSim(project.raw)
         self.rec = {p["id"]: Record() for p in self.sim.probes}
         self.chunk = 4
@@ -372,6 +373,6 @@ class FieldLive:
                     write_wav(d / f"{p['id']}_repeated.wav", np.tile(loop, max(1, math.ceil(5 * 48000 / len(loop)))), 48000)
                     files.append({"name": f"{p['id']}_repeated.wav", "label": f"{p['label']}, 5 s ({note})", "url": f"{url}/{p['id']}_repeated.wav"})
         k = max(1, len(t) // 200000)
-        np.savetxt(d / "probes.csv", np.column_stack([t, *cols])[::k], delimiter=",", header=",".join(names), comments="", fmt="%.7g")
+        np.savetxt(d / "probes.csv", np.column_stack([t, *cols])[::k], delimiter=",", header=",".join(names), comments="", fmt="%.7g", encoding="utf-8")
         files.append({"name": "probes.csv", "label": "All probes as a table", "url": f"{url}/probes.csv"})
         live.send({"type": "job", "state": "done", "what": "render", "files": files})

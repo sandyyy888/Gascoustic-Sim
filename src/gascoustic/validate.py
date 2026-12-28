@@ -228,7 +228,7 @@ def _resonance():
     r = sim.run(0.35)
     air, fl = net.fluid.components[0], net.fluid.raw[0]
     c, gam = float(air.sound_speed(T)), float(air.gamma(T))
-    nu, S = fl[13] * (T / 300) ** fl[14] * air.R * T / 101325, math.pi * a * a
+    nu = fl[13] * (T / 300) ** fl[14] * air.R * T / 101325
 
     def eq(w):
         Fv, Ft = (_bessel_ratio(np.array([a * np.sqrt(-1j * w * q / nu)]))[0] for q in (1.0, fl[15]))

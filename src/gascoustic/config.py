@@ -161,7 +161,13 @@ def build_project(data: dict, stem="untitled") -> Project:
     mics = s.raw("microphones", [])
     auto = parse_automation(s.raw("automation", []), net)
     notes = {str(k): {str(c): parse(x, "number", f"notes.{k}.{c}") for c, x in v.items()} for k, v in (s.raw("notes", {}) or {}).items()}
-    s.raw("score")
+    for k, v in notes.items():
+        for c in v:
+            if c not in net.controls:
+                raise ConfigError(f"notes.{k}: there is no control named '{c}' (controls: {', '.join(net.controls)})")
+    for i, item in enumerate(s.raw("score", []) or []):
+        if not isinstance(item, (list, tuple)) or len(item) != 2 or str(item[0]) not in notes:
+            raise ConfigError(f"score[{i}]: expected [note, seconds] with a note from notes, got {item!r}")
     s.done()
     return Project(name, desc, kind, data, net, mics, auto, notes, opts)
 
@@ -360,7 +366,7 @@ def add_probes(net, items, kind):
         p.done()
     if items is None and kind == "engine":
         first = net.cylinders[0]["node"]
-        net.probe("cylinder", node=first, label="Cylinder 1 pressure")
+        net.probe("cylinder", node=first, label="Rotor 1, first chamber" if net.meta.get("rotors") else "Cylinder 1 pressure")
         net.probe("exhaust_port", pipe="exhaust1", x=0.03, label="Exhaust port 1")
         net.probe("intake_port", pipe="intake1", x=net.get_pipe("intake1").length - 0.03, label="Intake port 1")
         t = net.get_pipe("tailpipe") if any(p.id == "tailpipe" for p in net.pipes) else net.pipes[-1]

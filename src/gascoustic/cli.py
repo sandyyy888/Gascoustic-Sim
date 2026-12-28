@@ -5,6 +5,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -86,7 +87,7 @@ def _write_outputs(session, block, out: Path, args):
                 write_wav(out / f"probe_{p['id'].replace(':', '_').replace('%', '')}.wav", Resampler(block.rate, fs)(y - y.mean()), fs)
         f = out / "probes.csv"
         step = max(int(args.csv_every), 1)
-        np.savetxt(f, np.column_stack(cols)[::step], delimiter=",", header=",".join(names), comments="", fmt="%.7g")
+        np.savetxt(f, np.column_stack(cols)[::step], delimiter=",", header=",".join(names), comments="", fmt="%.7g", encoding="utf-8")
         _say(f"  {f}   {len(names)} columns; pressure probes also as probe_*.wav")
 
 
@@ -184,7 +185,7 @@ def cmd_sweep(args):
     if args.out:
         f = Path(args.out)
         f.parent.mkdir(parents=True, exist_ok=True)
-        with open(f, "w", newline="") as fh:
+        with open(f, "w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=list(rows[0]))
             w.writeheader()
             w.writerows(rows)
@@ -254,7 +255,7 @@ def cmd_bench(args):
         t = time.perf_counter()
         s.run(0.5)
         x = 0.5 / (time.perf_counter() - t)
-        live = 24000 * math.sqrt(x / 1.25)  # cost grows with the square of the rate
+        live = 24000 * math.sqrt(0.70 * x)  # the headroom the live view uses; cost grows with the square of the rate
         _say(f"  {name:15s} {x:5.2f} x real time at 24 kHz  -> live up to about {live / 1e3:.0f} kHz solver rate")
     return 0
 
@@ -335,6 +336,9 @@ def build_parser():
 
 
 def main(argv=None):
+    for out in (sys.stdout, sys.stderr):  # an old Windows code page must not stop a result with a ° or a ³
+        if hasattr(out, "reconfigure"):
+            out.reconfigure(errors="replace")
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
         argv = ["gui"]
@@ -349,6 +353,9 @@ def main(argv=None):
         return 2
     except KeyboardInterrupt:
         return 130
+    except BrokenPipeError:  # the reader of a pipe has seen enough (for example `| head`)
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
 
 
 if __name__ == "__main__":

@@ -145,7 +145,7 @@ def floors(m):
 @nb.njit(**FAST)
 def record(m, f, probe_out):
     """Sample every probe (linear interpolation between cell centres)."""
-    S, W, nf = m.S, m.W, m.nodes_f
+    S, nf = m.S, m.nodes_f
     for k in range(m.probes_i.shape[0]):
         i = m.probes_i[k, 1]
         if m.probes_i[k, 0] == P_PIPE:
@@ -210,7 +210,7 @@ def seed_random(seed):
 @nb.njit(**FAST)
 def run(m, nframes, fdt, cfl, mixing, nsc, probe_out, src_out, crank_out, snap_every, snap_cells, snap_nodes):
     """Advance by nframes output samples of length fdt, sub-stepping as stability demands."""
-    S, W, G = m.S, m.W, m.G
+    S, G = m.S, m.G
     n = S.shape[1]
     nsrc = src_out.shape[0]
     has_jet = False

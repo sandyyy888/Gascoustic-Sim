@@ -16,7 +16,7 @@ def test_every_engine_runs_and_pulls(name):
     b = s.run(0.1)
     e = s.engine()
     assert np.isfinite(b.mics).all() and np.abs(b.mics).max() < 5e3
-    assert e["misfires"] == 0 and e["torque"] > 0 and 0.2 < e["ve"] < 1.6
+    assert e["misfires"] == 0 and e["torque"] > 0 and 0.2 < e["ve"] < 2.4
     assert 1e6 < e["pmax"] < 2.6e7 and e["knock"] < 1.5
     assert 150 < e["bsfc"] < 700
 

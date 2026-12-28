@@ -67,6 +67,6 @@ def render_field(project, args):
                 u = resample_uniform(t, y - y.mean(), 48000)
                 write_wav(out / f"{p['id']}.wav", u, 48000)
         step = max(1, len(t) // 200000)
-        np.savetxt(out / "probes.csv", np.column_stack([t, *cols])[::step], delimiter=",", header=",".join(["time_s", *names]), comments="", fmt="%.7g")
+        np.savetxt(out / "probes.csv", np.column_stack([t, *cols])[::step], delimiter=",", header=",".join(["time_s", *names]), comments="", fmt="%.7g", encoding="utf-8")
         print(f"  {out / 'probes.csv'} and one WAV per pressure probe")
     return 0

@@ -14,14 +14,18 @@ export class FieldView {
     canvas.addEventListener('pointerdown', (e) => this.active && this.down(e));
     canvas.addEventListener('pointermove', (e) => this.active && this.move(e));
     canvas.addEventListener('pointerup', (e) => this.active && this.up(e));
-    canvas.addEventListener('pointerleave', () => { if (this.active) { this.at = null; tip.hidden = true; } });
+    canvas.addEventListener('pointerleave', () => { if (this.active) { this.at = null; tip.hidden = true; this.dirty = true; } });
+    for (const k of ['pointerdown', 'pointermove', 'pointerup']) canvas.addEventListener(k, () => { this.dirty = true; });
+    window.addEventListener('resize', () => { this.dirty = true; });
   }
 
   open(p) {
     this.p = p.field; this.active = true; this.d = null; this.head = null; this.at = null; this.strokes = p.field.strokes;
     this.brush = Math.max(3 * p.field.cell, 0.02 * (p.field.y[1] - p.field.y[0]));
-    this.build();
+    this.dirty = true; this.build();
   }
+  set probes(v) { this._probes = v; this.dirty = true; }
+  get probes() { return this._probes; }
   close() { this.active = false; this.tools.replaceChildren(); this.canvas.style.cursor = ''; }
 
   // --- tools -----------------------------------------------------------------------------------
@@ -79,7 +83,7 @@ export class FieldView {
       if (m) { const t = (this.tmp ||= document.createElement('canvas')); t.width = h.w; t.height = h.h; t.getContext('2d').putImageData(m, 0, 0); g.save(); g.scale(1, -1); g.drawImage(t, 0, -H); g.restore(); }
       else { g.save(); g.scale(1, -1); g.drawImage(c, 0, 0, h.w, h.h, 0, -H, h.w, h.h); g.restore(); }
     }
-    this.data = src; this.drawLegend();
+    this.data = src; this.dirty = true; this.drawLegend();
   }
 
   // --- geometry -------------------------------------------------------------------------------------
@@ -148,10 +152,13 @@ export class FieldView {
     if (h.view === 'dye') return [100, '%'];
     return [1, h.unit];
   }
-  draw() {
-    const [g, w, h] = fit(this.canvas); this.flush();
+  draw() { // only when there is something new: the processor is needed for the gas
+    this.flush();
+    if (!this.dirty) return false;
+    this.dirty = false;
+    const [g, w, h] = fit(this.canvas);
     g.fillStyle = FIELD; g.fillRect(0, 0, w, h);
-    if (!this.head) return;
+    if (!this.head) return false;
     this.layout(w, h); const v = this.v, p = this.p;
     g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'low'; g.drawImage(this.pixels, v.x, v.y, v.w, v.h);
     g.strokeStyle = '#485055'; g.lineWidth = 1; g.strokeRect(Math.round(v.x) - 0.5, Math.round(v.y) - 0.5, Math.round(v.w) + 1, Math.round(v.h) + 1);
@@ -166,6 +173,7 @@ export class FieldView {
     if (this.at?.inside && (this.tool === 'wall' || this.tool === 'erase')) { g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.arc(this.at.mx, this.at.my, Math.max(2, (this.brush / 2) * v.s), 0, 7); g.stroke(); }
     g.textAlign = 'right'; g.textBaseline = 'alphabetic'; g.fillStyle = INK; g.font = `500 17px ${FONT}`; g.fillText(`${(this.head.t * 1000).toFixed(3)} ms`, w - 16, h - 36);
     g.fillStyle = INK2; g.font = `400 14px ${FONT}`; g.fillText(`${this.head.slow > 0 && this.head.slow < 1e9 ? `slowed ${num(+this.head.slow.toPrecision(2))} times, ` : ''}${p.nx} × ${p.ny} cells on the ${p.device}`, w - 16, h - 15);
+    return true;
   }
   scale(g, v) { // a length to compare with
     const want = 90 / v.s, e = 10 ** Math.floor(Math.log10(want)), L = [5, 2, 1].map((k) => k * e).find((k) => k <= want), x1 = v.x + v.w - 12, y = v.y + v.h - 14;

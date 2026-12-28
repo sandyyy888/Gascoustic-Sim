@@ -20,7 +20,7 @@ from ..session import UNITS, Session
 from .arrange import arrange
 
 AUDIO_RATE = 48000
-RATES = (12000, 16000, 20000, 24000, 28000, 32000, 40000, 48000, 64000, 96000)
+RATES = (12000, 14000, 16000, 18000, 20000, 22000, 24000, 26000, 28000, 32000, 36000, 40000, 44000, 48000, 64000, 96000)
 MSG_AUDIO, MSG_CAPTURE, MSG_SPECTRUM, MSG_FIELD = 1, 2, 3, 4
 SPEC_F = np.geomspace(20, 16000, 261)
 
@@ -77,6 +77,7 @@ class Live(threading.Thread):
         self.lead = 0.22
         self.quit = False
         self.job = None
+        self.last_capture = None
         self.clients = 0
 
     # --- commands from the browser --------------------------------------------------------------
@@ -125,6 +126,9 @@ class Live(threading.Thread):
         self.send({"type": "presets", "items": self._presets()})
         if self.project is not None:
             self._announce()
+            self.send({"type": "paused", "value": self.paused})
+            if self.field is None and self.last_capture:  # a page opened during a pause is not left empty
+                self.send(self.last_capture)
 
     def _presets(self):
         out = []
@@ -204,7 +208,7 @@ class Live(threading.Thread):
         s.run(0.12)
         cost = (time.perf_counter() - t) / 0.12  # seconds of work per simulated second at 24 kHz
         Live._compiled = True
-        want = 24000 * math.sqrt(0.66 / max(cost, 1e-3))  # work grows with the square of the rate
+        want = 24000 * math.sqrt(0.70 / max(cost, 1e-3))  # work grows with the square of the rate
         best = [r for r in RATES if r <= want and r <= 48000]
         return float(best[-1] if best else RATES[0])
 
@@ -215,6 +219,7 @@ class Live(threading.Thread):
         self.sent = 0.0
         self.work = [0.0, 1e-9]
         self.recent = np.zeros(0)
+        self.last_capture = None
         self.next_capture = self.next_status = self.next_spectrum = 0.0
         self.slow_since = None
 
@@ -488,8 +493,8 @@ class Live(threading.Thread):
                            "rms": float(np.sqrt(np.mean((y - y.mean()) ** 2)))})
             traces.append(y[::step].astype("<f4"))
         # 16-bit quantised fields keep a capture well below a megabyte
-        lo = cells.min(axis=(0, 2))
-        hi = np.maximum(cells.max(axis=(0, 2)), lo + 1e-6)
+        lo = cells.min(axis=(0, 2)).astype(float)
+        hi = np.maximum(cells.max(axis=(0, 2)).astype(float), lo + 1e-6 * (1 + np.abs(lo)))  # gas at rest has no range
         q = ((cells - lo[None, :, None]) / (hi - lo)[None, :, None] * 65535).astype("<u2")
         head = {"engine": engine, "frames": n, "every": every, "rate": s.rate, "snaps": int(cells.shape[0]), "cells": int(cells.shape[2]),
                 "nodes": int(nodes.shape[2]), "lo": lo.tolist(), "hi": hi.tolist(), "probes": probes, "trace": len(traces[0]) if traces else 0,
@@ -498,7 +503,8 @@ class Live(threading.Thread):
         if q.size % 4:
             parts.append(np.zeros(4 - q.size % 4, "<u2"))
         parts += [nodes.astype("<f4"), *traces]
-        self.send(packed(MSG_CAPTURE, head, *parts))
+        self.last_capture = packed(MSG_CAPTURE, head, *parts)
+        self.send(self.last_capture)
         return block
 
     def _spectrum(self):
