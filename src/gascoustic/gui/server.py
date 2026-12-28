@@ -100,7 +100,14 @@ def make_app(config=None, host="127.0.0.1"):
             raise web.HTTPNotFound()
         return web.FileResponse(f, headers={"Content-Disposition": f'attachment; filename="{f.name}"'} if "download" in request.query else None)
 
+    async def library(_):
+        """Every part with its settings, ports and texts: the window builds its sidebar and panels from it."""
+        from ..parts.library import export
+
+        return web.json_response(export())
+
     app.router.add_get("/", index)
+    app.router.add_get("/library.json", library)
     app.router.add_get("/ws", websocket)
     app.router.add_get("/recordings/{take}/{name}", recording)
     app.router.add_static("/static/", static)

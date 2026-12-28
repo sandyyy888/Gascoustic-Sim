@@ -45,63 +45,63 @@ def library():
 def engine(n=4, banks=1, turbo=False, name="Inline-four 2.0 L"):
     parts, pipes, links = {}, {}, []
     per = n // banks
-    X, y0, dy = 700, 160, 200
     order = {4: [0, 540, 180, 360], 8: [0, 90, 270, 180, 450, 360, 540, 630], 1: [0]}[n]
-    y, ys = y0, []
-    for b in range(banks):
-        for _ in range(per):
-            ys.append(y)
-            y += dy
-        y += 60
+    y0, dy = 160, 200
+    XS = [700] if banks == 1 else [1000, 400]  # V engines: banks side by side, exhaust outside, plenum between them
+    yc, H = y0 + (per - 1) * dy / 2 - 90, (per - 1) * dy + 60
+    px, pw = (330, 90) if banks == 1 else (700, 120)
+    parts["plenum"] = {"type": "volume", "at": [px, yc], "size": [pw, H], "volume": "2.5 L", "label": "Plenum"}
+    P = 2 * (pw + H)
     for i in range(n):
-        c, yy = i + 1, ys[i]
+        b, k = divmod(i, per)
+        X, c, yy, s = XS[b], i + 1, y0 + k * dy, 1 if b == 0 else -1
+        flip = {} if s > 0 else {"flip": True}
         parts[f"cyl{c}"] = {"type": "cylinder", "at": [X, yy], "bore": "86 mm", "stroke": "86 mm", "rod": "145 mm", "fires_at": f"{order[i]} deg"}
-        parts[f"iv{c}"] = {"type": "valve", "at": [X - 24, yy - 82], "role": "intake", "count": 2, "diameter": "33 mm", "lift": "9.5 mm"}
-        parts[f"ev{c}"] = {"type": "valve", "at": [X + 24, yy - 82], "flip": True, "role": "exhaust", "count": 2, "diameter": "28 mm", "lift": "9 mm", "opens": "50 deg", "closes": "14 deg"}
+        parts[f"iv{c}"] = {"type": "valve", "at": [X - s * 24, yy - 82], **flip, "role": "intake", "count": 2, "diameter": "33 mm", "lift": "9.5 mm"}
+        parts[f"ev{c}"] = {"type": "valve", "at": [X + s * 24, yy - 82], **({"flip": True} if s > 0 else {}), "role": "exhaust", "count": 2, "diameter": "28 mm", "lift": "9 mm", "opens": "50 deg", "closes": "14 deg"}
         parts[f"plug{c}"] = {"type": "spark_plug", "at": [X, yy - 80]}
-        links += [[f"iv{c}.seat", f"cyl{c}.head:0.2"], [f"ev{c}.seat", f"cyl{c}.head:0.8"], [f"plug{c}.tip", f"cyl{c}.head:0.5"], [f"cyl{c}.crank", "crank.pins:0.5"]]
-    yc = (ys[0] + ys[-1]) / 2 - 90
-    H = ys[-1] - ys[0] + 60
-    parts["plenum"] = {"type": "volume", "at": [330, yc], "size": [90, H], "volume": "2.5 L", "label": "Plenum"}
-    per_len = 2 * (90 + H)
-    for i in range(n):
-        yport = ys[i] - 90
-        t = (90 + (yport - (yc - H / 2))) / per_len
-        pipes[f"runner{i + 1}"] = {"from": f"plenum.port:{t:.4f}", "to": f"iv{i + 1}.port", "length": "330 mm", "diameter": "40 mm"}
-        parts[f"inj{i + 1}"] = {"type": "injector", "at": [560, yport - 27], "lambda": 0.9}
-        links.append([f"inj{i + 1}.tip", f"runner{i + 1}@0.7"])
-    parts["throttle"] = {"type": "throttle", "at": [190, yc], "diameter": "60 mm"}
-    parts["crank"] = {"type": "crankshaft", "at": [X, ys[-1] + 130], "redline": "7000 rpm"}
-    parts["dyno"] = {"type": "dyno", "at": [X + 150, ys[-1] + 130]}
+        links += [[f"iv{c}.seat", f"cyl{c}.head:{0.5 - s * 0.3}"], [f"ev{c}.seat", f"cyl{c}.head:{0.5 + s * 0.3}"], [f"plug{c}.tip", f"cyl{c}.head:0.5"], [f"cyl{c}.crank", f"crank.pins:{0.5 if banks == 1 else 0.7 if s > 0 else 0.3}"]]
+        yport = yy - 90
+        t = (pw + (yport - (yc - H / 2))) / P if s > 0 else (2 * pw + H + (yc + H / 2 - yport)) / P
+        pipes[f"runner{c}"] = {"from": f"plenum.port:{t:.4f}", "to": f"iv{c}.port", "length": "330 mm", "diameter": "40 mm"}
+        parts[f"inj{c}"] = {"type": "injector", "at": [X - s * 100, yport - 27], "lambda": 0.9}
+        links.append([f"inj{c}.tip", f"runner{c}@0.7"])
+    ycr = y0 + (per - 1) * dy + 130
+    xc = sum(XS) / banks
+    parts["crank"] = {"type": "crankshaft", "at": [xc, ycr], "redline": "7000 rpm"}
+    parts["dyno"] = {"type": "dyno", "at": [xc + 150, ycr]}
     links.append(["crank.out", "dyno.shaft"])
-    pipes["duct"] = {"from": "throttle.out", "to": f"plenum.port:{(90 + H + 90 + H / 2) / per_len:.4f}", "length": "120 mm", "diameter": "64 mm"}
-    parts["filter"] = {"type": "air_filter", "at": [30, yc]}
-    pipes["snorkel"] = {"from": [-110, yc], "to": "filter.in", "length": "200 mm", "diameter": "68 mm"}
+    if banks == 1:
+        x0, yi = 190, yc
+        pipes["duct"] = {"from": "throttle.out", "to": f"plenum.port:{(pw + H + pw + H / 2) / P:.4f}", "length": "120 mm", "diameter": "64 mm"}
+    else:
+        x0, yi = 560, yc - H / 2 - 90
+        pipes["duct"] = {"from": "throttle.out", "to": f"plenum.port:{pw / 2 / P:.4f}", "length": "120 mm", "diameter": "80 mm"}
+    parts["throttle"] = {"type": "throttle", "at": [x0, yi], "diameter": "60 mm"}
+    parts["filter"] = {"type": "air_filter", "at": [x0 - 160, yi]}
+    pipes["snorkel"] = {"from": [x0 - 300, yi], "to": "filter.in", "length": "200 mm", "diameter": "68 mm"}
     pipes["duct0"] = {"from": "filter.out", "to": "throttle.in", "length": "400 mm", "diameter": "68 mm"}
-    x = X + 330
     for b in range(banks):
-        mine = range(b * per, (b + 1) * per)
-        ym = sum(ys[i] for i in mine) / per - 90
-        tag = "" if banks == 1 else "LR"[b]
-        parts[f"col{tag}"] = {"type": "collector", "at": [x, ym]}
-        for k, i in enumerate(mine):
-            pipes[f"primary{i + 1}"] = {"from": f"ev{i + 1}.port", "to": f"col{tag}.in:{(k + 0.5) / per:.3f}", "length": "=primary", "diameter": "40 mm"}
+        s, flip = (1, {}) if b == 0 else (-1, {"flip": True})
+        x, tag = XS[b] + s * 330, "" if banks == 1 else "RL"[b]
+        parts[f"col{tag}"] = {"type": "collector", "at": [x, yc], **flip}
+        for k in range(per):
+            pipes[f"primary{b * per + k + 1}"] = {"from": f"ev{b * per + k + 1}.port", "to": f"col{tag}.in:{(k + 0.5) / per:.3f}", "length": "=primary", "diameter": "40 mm"}
         if turbo:
-            parts["turb"] = {"type": "turbine", "at": [x + 170, ym + 130]}
-            parts["comp"] = {"type": "compressor", "at": [x + 20, ym + 130], "flip": True}
+            parts["turb"] = {"type": "turbine", "at": [x + 170, yc + 130]}
+            parts["comp"] = {"type": "compressor", "at": [x + 20, yc + 130], "flip": True}
             links.append(["comp.shaft", "turb.shaft"])
             pipes["down"] = {"from": "col.out", "to": "turb.in", "length": "150 mm", "diameter": "45 mm"}
             pipes["dump"] = {"from": "turb.out", "to": "cat.in", "length": "600 mm", "diameter": "63 mm"}
-            parts["cat"] = {"type": "catalyst", "at": [x + 360, ym + 130]}
-            y2 = ym + 130
+            parts["cat"] = {"type": "catalyst", "at": [x + 360, yc + 130]}
+            y2, x2 = yc + 130, x + 520
         else:
-            parts[f"cat{tag}"] = {"type": "catalyst", "at": [x + 170, ym]}
+            parts[f"cat{tag}"] = {"type": "catalyst", "at": [x + s * 170, yc], **flip}
             pipes[f"mid{tag}"] = {"from": f"col{tag}.out", "to": f"cat{tag}.in", "length": "250 mm", "diameter": "50 mm"}
-            y2 = ym
-        x2 = x + (520 if turbo else 380)
-        parts[f"muffler{tag}"] = {"type": "absorber" if b == 0 else "chamber_muffler", "at": [x2, y2]}
+            y2, x2 = yc, x + s * 380
+        parts[f"muffler{tag}"] = {"type": "absorber" if b == 0 else "chamber_muffler", "at": [x2, y2], **flip}
         pipes[f"pipe{tag}"] = {"from": f"cat{tag}.out", "to": f"muffler{tag}.in", "length": "1.3 m", "diameter": "57 mm"}
-        pipes[f"tail{tag}"] = {"from": f"muffler{tag}.out", "to": [x2 + 220, y2], "length": "500 mm", "diameter": "57 mm"}
+        pipes[f"tail{tag}"] = {"from": f"muffler{tag}.out", "to": [x2 + s * 180, y2], "length": "500 mm", "diameter": "57 mm"}
     return {"name": name, "description": "A made-up engine to try the window with.", "ambient": {"pressure": "1.013 bar", "temperature": "25 degC"}, "fuel": "gasoline", "octane": 95,
             "variables": {"primary": "380 mm"}, "parts": parts, "pipes": pipes, "links": links,
             "probes": [{"id": "p1", "part": "cyl1", "quantity": "pressure", "label": "Cylinder 1"}, {"id": "p2", "pipe": "primary1", "x": 0.03, "quantity": "pressure", "label": "Exhaust port 1"},

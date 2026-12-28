@@ -1,6 +1,7 @@
-// The drawing board: shows the model, lets the user drag, dock and connect parts. Three layers lie on top
-// of each other: `low` holds the gas in colour and everything that moves (at most 20 pictures per second),
-// `mid` the outlines (drawn again only after a change), `top` selection, handles and whatever is dragged.
+// The drawing board: shows the model, lets the user drag, dock and connect parts. Two layers lie on top of
+// each other: `low` holds the gas in colour and everything that moves (at most 20 pictures per second), with
+// the outlines `mid` over it, which are kept aside and drawn again only after a change; `top` holds the
+// selection, handles, probes and whatever is being dragged.
 import { FONT, PROBE_DARK, chipInk } from './palette.js';
 import { box, corners as corners2, direction, nearestOnRoute, nearestOnStrip, onStrip, pointAt, ribbon, sizeOf, toLocal, toWorld, GRID } from './route.js';
 import { DARK, context, paint } from './symbols.js';
@@ -13,7 +14,7 @@ export const drawnWidth = (d) => Math.max(5, Math.min(42, 70 * Math.sqrt(Math.ma
 export class Bench {
   constructor(root, doc, live, on) {
     Object.assign(this, { root, doc, live, on, view: { x: 0, y: 0, k: 1 }, sel: new Set(), hover: null, act: null, tool: 'select', probes: [], values: {}, notes: new Map(), names: 'auto', pointers: new Map(), clip: null, frozen: false, off: false, lastLive: 0, dirty: { low: true, mid: true, top: true } });
-    [this.low, this.mid, this.top] = ['low', 'mid', 'top'].map((c) => { const e = document.createElement('canvas'); e.className = `layer ${c}`; root.append(e); return e; }); this.top.tabIndex = 0; this.top.setAttribute('aria-label', 'Drawing board. Tab walks through the parts, arrow keys move them, Delete removes them.');
+    [this.low, this.mid, this.top] = ['low', 'mid', 'top'].map((c) => { const e = document.createElement('canvas'); e.className = `layer ${c}`; if (c !== 'mid') root.append(e); return e; }); this.top.tabIndex = 0; this.top.setAttribute('aria-label', 'Drawing board. Tab walks through the parts, arrow keys move them, Delete removes them.');
     const t = this.top, h = (k, fn, o) => t.addEventListener(k, (e) => { if (!this.off) fn.call(this, e); }, o);
     h('pointerdown', this.down); h('pointermove', this.move); h('pointerup', this.up); h('pointercancel', () => this.escape()); h('pointerleave', () => { if (!this.act) { this.hover = null; this.redraw('top'); this.on.tip(null); } });
     h('wheel', this.wheel, { passive: false }); h('dblclick', this.double); h('contextmenu', (e) => { e.preventDefault(); }); h('keydown', this.key); h('keyup', (e) => { if (e.key === ' ') this.space = false; });
@@ -41,8 +42,8 @@ export class Bench {
 
   // --- one picture; called for every picture of the screen, works only when there is something to do -----------
   tick(now) {
-    if (this.off) return; if (this.wantFit && this.w > 40) { this.wantFit = false; this.fit(); }
-    const D = this.dirty; if (D.mid) { D.mid = false; this.drawMid(); }
+    if (this.off) return; this.catchUp(); if (this.wantFit && this.w > 40) { this.wantFit = false; this.fit(); }
+    const D = this.dirty; if (D.mid) { D.mid = false; D.low = true; this.drawMid(); }
     if (D.low || (this.live.cap && !this.frozen && now - this.lastLive >= LIVE_MS)) { D.low = false; this.lastLive = now; this.live.step(); this.drawLow(); }
     if (D.top) { D.top = false; this.drawTop(); }
   }
@@ -64,7 +65,7 @@ export class Bench {
     const g = this.pen(this.low), m = this.doc.model, k = this.view.k; this.grid(g);
     for (const id of Object.keys(m.pipes)) if (!this.floats(id)) this.gasOfPipe(g, id, this.live.pipe(id));
     for (const id of this.order()) if (!this.floats(id)) this.gasOfPart(g, id, true);
-    if (k && this.on.legend) this.on.legend();
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(this.mid, 0, 0); if (k && this.on.legend) this.on.legend();
   }
   grid(g) {
     const { x, y, k } = this.view; let s = 10; while (s * k < 15) s *= s === 10 || s === 100 ? 5 : 2; g.fillStyle = '#33393c'; const r = 0.9 / k; const x1 = x + this.w / k, y1 = y + this.h / k; g.beginPath(); for (let u = Math.floor(x / s) * s; u < x1; u += s) for (let v = Math.floor(y / s) * s; v < y1; v += s) g.rect(u - r, v - r, 2 * r, 2 * r); g.fill();
@@ -217,12 +218,16 @@ export class Bench {
     const was = this.sel.has(h.id); if (e.shiftKey || e.ctrlKey || e.metaKey) { this.select([h.id], true); if (was) return; } else if (!was) this.select([h.id]);
     this.act = { type: 'press', h, x, y, was, more: e.shiftKey || e.ctrlKey };
   }
-  move(e) {
+  move(e) { // while something is dragged, one step per picture is enough however often the mouse reports
+    if (this.act && !['press', 'pinch'].includes(this.act.type)) { this.late = { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey }; return; } this.moveNow(e);
+  }
+  catchUp() { const e = this.late; this.late = null; if (e && this.act) this.moveNow(e); }
+  moveNow(e) {
     const [x, y] = this.world(e), a = this.act, k = this.view.k; if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, [e.clientX, e.clientY]); this.mouse = [x, y]; this.on.at(x, y);
     if (!a) { const h = this.hit(x, y); if (this.tool === 'probe') this.spotProbe(h, x, y); else if (h?.id !== this.hover?.id || h?.port !== this.hover?.port || h?.t !== this.hover?.t || h?.type !== this.hover?.type) { this.hover = h; this.redraw('top'); } this.cursor(h); this.on.tip(h, e); return; }
     if (a.type === 'pan') { this.pan(e.clientX - a.x, e.clientY - a.y); a.x = e.clientX; a.y = e.clientY; return; }
     if (a.type === 'pinch') { const P = [...this.pointers.values()]; if (P.length < 2) return; const d = Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]), c = [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2], r = this.top.getBoundingClientRect(); this.pan(c[0] - a.m[0], c[1] - a.m[1]); this.zoom(d / Math.max(a.d, 1), c[0] - r.left, c[1] - r.top); a.d = d; a.m = c; return; }
-    if (a.type === 'press') { if (Math.hypot(x - a.x, y - a.y) * k < 4) return; if (a.h.type === 'pipe') this.startBend(a, x, y); else if (a.h.type === 'link') { this.act = null; return; } else this.startMove(a.h.id, a.x, a.y); if (this.act?.type !== 'press') this.move(e); return; }
+    if (a.type === 'press') { if (Math.hypot(x - a.x, y - a.y) * k < 4) return; if (a.h.type === 'pipe') this.startBend(a, x, y); else if (a.h.type === 'link') { this.act = null; return; } else this.startMove(a.h.id, a.x, a.y); if (this.act?.type !== 'press') this.moveNow(e); return; }
     if (a.type === 'move') this.moveTo(x, y, e); else if (a.type === 'connect') this.connectTo(x, y, e); else if (a.type === 'marquee') { a.box = [Math.min(a.x, x), Math.min(a.y, y), Math.max(a.x, x), Math.max(a.y, y)]; const S = this.inside(a.box); this.sel = new Set([...a.keep, ...S]); }
     else if (a.type === 'bend') { const q = this.doc.model.pipes[a.id], P = [round(x, e.ctrlKey ? 1 : GRID), round(y, e.ctrlKey ? 1 : GRID)]; q.via[a.i] = P; this.doc.touch(); } else if (a.type === 'corner') this.resizeTo(a, x, y);
     else if (a.type === 'probe') { const h = this.hit2(x, y); this.spotProbe(h, x, y); if (this.hover?.spot) { const s = this.hover.spot, p = this.probes.find((q) => q.id === a.id); Object.assign(p, { pipe: s.pipe || null, part: s.part || null, node: null, share: s.share, x: s.length || 0 }); a.spot = s; } }
@@ -230,12 +235,12 @@ export class Bench {
   }
   hit2(x, y) { const m = this.marks; this.marks = []; const h = this.hit(x, y); this.marks = m; return h; }
   up(e) {
-    this.pointers.delete(e.pointerId); const a = this.act; if (!a) return; if (a.type === 'pinch') { if (this.pointers.size < 2) this.act = null; return; } this.act = null; this.top.style.cursor = '';
+    this.catchUp(); if (this.act && !['press', 'pinch', 'pan'].includes(this.act.type)) this.moveNow(e); this.pointers.delete(e.pointerId); const a = this.act; if (!a) return; if (a.type === 'pinch') { if (this.pointers.size < 2) this.act = null; return; } this.act = null; this.top.style.cursor = '';
     if (a.type === 'press') { if (a.was && !a.more && this.sel.size > 1) this.select([a.h.id]); return; }
     if (a.type === 'marquee') this.on.select(); else if (a.type === 'move') this.endMove(a); else if (a.type === 'connect') this.endConnect(a, ...this.world(e)); else if (a.type === 'bend') { const q = this.doc.model.pipes[a.id]; this.cleanBends(q); this.doc.commit('Move bend'); } else if (a.type === 'corner') this.doc.commit('Change size');
     else if (a.type === 'probe') { this.hover = null; if (a.spot) this.on.moveProbe(a.id, a.spot); else this.on.pickProbe(a.id); } this.redraw();
   }
-  escape() { const a = this.act; if (!a) { if (this.tool !== 'select') this.on.tool('select'); else if (this.sel.size) this.select([]); return; } this.act = null; if (['move', 'bend', 'corner'].includes(a.type)) this.doc.cancel(); if (a.insert) this.select([]); this.prune(); this.on.tip(null); this.on.select(); }
+  escape() { this.late = null; const a = this.act; if (!a) { if (this.tool !== 'select') this.on.tool('select'); else if (this.sel.size) this.select([]); return; } this.act = null; if (['move', 'bend', 'corner'].includes(a.type)) this.doc.cancel(); if (a.insert) this.select([]); this.prune(); this.on.tip(null); this.on.select(); }
   cursor(h) { this.top.style.cursor = this.space || this.tool === 'pan' ? 'grab' : this.tool === 'probe' ? (this.hover?.spot ? 'crosshair' : 'not-allowed') : this.tool === 'note' ? 'text' : !h ? '' : h.type === 'port' || this.tool === 'connect' ? 'crosshair' : h.type === 'end' || h.type === 'mark' ? 'grab' : h.type === 'corner' ? (h.i % 2 ? 'nesw-resize' : 'nwse-resize') : 'pointer'; }
   inside(b) { const m = this.doc.model, out = []; for (const id of Object.keys(m.parts)) { const c = box(this.doc.type(id), m.parts[id]); if (c[0] < b[2] && c[2] > b[0] && c[1] < b[3] && c[3] > b[1]) out.push(id); } for (const id of Object.keys(m.pipes)) { const r = this.doc.route(id); if (r.x.every((v, i) => v > b[0] && v < b[2] && r.y[i] > b[1] && r.y[i] < b[3])) out.push(id); } m.comments.forEach((c, i) => { if (c.at[0] > b[0] && c.at[0] < b[2] && c.at[1] > b[1] && c.at[1] < b[3]) out.push(`note:${i}`); }); return out; }
   wheel(e) { e.preventDefault(); const r = this.top.getBoundingClientRect(), pad = !e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || Math.abs(e.deltaY) < 45); if (pad) this.pan(-e.deltaX, -e.deltaY); else this.zoom(Math.exp(-(e.deltaMode ? e.deltaY * 33 : e.deltaY) * (e.ctrlKey ? 0.008 : 0.0016)), e.clientX - r.left, e.clientY - r.top); }
@@ -379,7 +384,7 @@ export class Bench {
   addNote(x, y) { this.on.tool('select'); let i; this.doc.edit('Add note', (m) => { m.comments.push({ at: [round(x), round(y)], text: 'Note' }); i = m.comments.length - 1; }); this.drawMid(); this.select([`note:${i}`]); setTimeout(() => this.editNote(i), 0); } // after the click, which would take the focus back
   editNote(i) {
     const c = this.doc.model.comments[i], [x, y] = this.screen(...c.at), t = document.createElement('textarea'), k = this.view.k; t.className = 'note-edit'; t.value = c.text; t.style.left = `${x}px`; t.style.top = `${y}px`; t.style.fontSize = `${Math.max(12, 14 * k)}px`; t.rows = Math.max(2, c.text.split('\n').length); this.root.append(t); t.focus(); t.select();
-    const done = (ok) => { if (!t.isConnected) return; const v = t.value.trim(); t.remove(); if (ok && v !== c.text) this.doc.edit(v ? 'Edit note' : 'Remove note', (m) => { if (v) m.comments[i].text = v; else m.comments.splice(i, 1); }, { drawing: true }); this.top.focus(); }; t.onblur = () => done(true); t.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') done(false); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) done(true); };
+    const done = (ok) => { if (!t.onblur) return; const v = t.value.trim(); t.onblur = null; t.remove(); if (ok && v !== c.text) this.doc.edit(v ? 'Edit note' : 'Remove note', (m) => { if (v) m.comments[i].text = v; else m.comments.splice(i, 1); }, { drawing: true }); this.top.focus(); }; t.onblur = () => done(true); t.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') done(false); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) done(true); };
   }
 
   // --- commands -----------------------------------------------------------------------------------------------------------------------------------
