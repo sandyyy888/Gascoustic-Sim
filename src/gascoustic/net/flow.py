@@ -6,6 +6,7 @@ Equations (quasi-1D compressible flow, per unit volume of a duct with area A(x))
     d(rho u)/dt + 1/A d(rho u^2 A)/dx + dp/dx  = - wall friction
     d(rho E)/dt + 1/A d(rho u H A)/dx          = wall heat
     d(rho Y)/dt + 1/A d(rho u Y A)/dx          = reactions, turbulent mixing
+    d(rho k)/dt + 1/A d(rho u k A)/dx          = production - decay   (k: turbulence energy per kg)
 
 Scheme: Godunov type. Extremum-preserving piecewise-parabolic reconstruction with characteristic
 tracing (Colella & Woodward 1984; Colella & Sekora 2008) and the HLLC Riemann solver (Toro 1994)
@@ -14,6 +15,7 @@ with a general caloric equation of state. One flux evaluation per step, stable t
 from math import exp, log, sqrt
 
 import numba as nb
+import numpy as np
 
 from .._jit import FAST, INLINE
 from .layout import *  # noqa: F401,F403  (column numbers)
@@ -341,6 +343,54 @@ def k_mixing(n, S, W, G, TH):
 
 
 @nb.njit(**FAST)
+def k_turbulent_flux(n, S, W):
+    """Turbulence energy drifts with the flow (first-order upwind: it need not be sharp)."""
+    m = n - 1
+    F0, F5 = W[W_F][1:n], W[W_F + 5][1:n]
+    r0, r1, k0, k1 = S[RHO][:m], S[RHO][1:n], S[TKE][:m], S[TKE][1:n]
+    for i in range(m):
+        w = 1.0 if F0[i] > 0.0 else 0.0
+        F5[i] = F0[i] * (w * k0[i] / r0[i] + (1.0 - w) * k1[i] / r1[i])
+
+
+@nb.njit(**FAST)
+def k_turbulent_source(n, dt, S, G):
+    """Friction and bends feed the turbulence, eddies of the pipe's size drain it."""
+    rho, mom, tke, PK, KD = S[RHO], S[MOM], S[TKE], G[G_PK], G[G_KD]
+    for i in range(n):
+        ri = 1.0 / rho[i]
+        u = abs(mom[i]) * ri
+        k = max(tke[i] * ri, 0.0)
+        tke[i] = rho[i] * (k + dt * PK[i] * u * u * u) / (1.0 + dt * KD[i] * sqrt(k))
+
+
+@nb.njit(**FAST)
+def k_stress(n, dt, S, W, G, rnd, scale):
+    """Turbulent eddies push and pull at the gas column at random: the noise of pipe flow.
+
+    The part of the Reynolds stress that is even over the cross-section is a random process with the
+    size of rho k and the life of an eddy, 0.3 D / (u + 2 sqrt(k)). It enters the momentum flux through
+    each face, so it radiates sound exactly as Lighthill's stress does, and only where it changes.
+    """
+    m = n - 1
+    r0, r1, m0, m1, k0, k1 = S[RHO][:m], S[RHO][1:n], S[MOM][:m], S[MOM][1:n], S[TKE][:m], S[TKE][1:n]
+    d0, d1, i0, i1 = G[G_KD][:m], G[G_KD][1:n], G[G_IV][:m], G[G_IV][1:n]
+    F1, OU, R = W[W_F + 1][1:n], W[W_OU][1:n], rnd[1:n]
+    for i in range(m):
+        q = (R[i] * np.int64(1664525) + np.int64(1013904223)) & np.int64(0xFFFFFFFF)
+        R[i] = q
+        xi = (q * (1.0 / 4294967296.0) - 0.5) * 3.4641016151377544  # even distribution of unit variance
+        rm = r0[i] + r1[i]
+        km = max(k0[i] + k1[i], 0.0)
+        r = dt * (abs(m0[i] + m1[i]) / rm + 2.0 * sqrt(km / rm)) * (d0[i] + d1[i]) * 0.71
+        a = 1.0 / (1.0 + r)
+        ou = a * OU[i] + sqrt(1.0 - a * a) * xi
+        OU[i] = ou
+        w = 1.0 if (i0[i] > 0.0) & (i1[i] > 0.0) else 0.0
+        F1[i] += scale * w * 0.5 * km * ou
+
+
+@nb.njit(**FAST)
 def k_update(n, dt, S, W, G):
     """Finite-volume update of mass, momentum (with the wall reaction in tapers) and energy."""
     m = n - 1
@@ -447,6 +497,7 @@ def k_coefficients(n, S, G, TH, weight):
         T = S[TEM, i]
         y1, y2 = S[SP1, i] * ri, S[SP2, i] * ri
         G[G_U2, i] += weight * (u * u - G[G_U2, i])
+        G[G_K2, i] += weight * (max(S[TKE, i], 0.0) * ri - G[G_K2, i])
         ur = sqrt(G[G_U2, i])
         R, cv, _ = gas(TH, T, y1, y2)
         cp = cv + R
@@ -464,9 +515,13 @@ def k_coefficients(n, S, G, TH, weight):
         G[G_FA, i] = lam * 32.0 * shape * nu / (D * D) * G[G_FM, i]
         G[G_FB, i] = (1.0 - lam) * ft / (2.0 * D) * G[G_FM, i] + 0.5 * G[G_KB, i]
         h_lam = 3.66 * mu * cp / (pr * D)
-        h_tur = 0.125 * ft * rho * ur * cp * exp(-0.6667 * log(pr))
+        # turbulence beyond what the pipe itself would make (behind valves, bends) scrubs the wall too
+        extra = max(G[G_K2, i] - 3.83 * 0.125 * ft * ur * ur, 0.0)
+        h_tur = 0.125 * ft * rho * sqrt(ur * ur + 5.0 * extra) * cp * exp(-0.6667 * log(pr))
         h = lam * h_lam + (1.0 - lam) * max(h_tur, h_lam)
         G[G_HC, i] = h * G[G_HM, i] * 4.0 / D
+        G[G_PK, i] = 0.22 * (1.0 - lam) * ft / (2.0 * D) * G[G_FM, i] + 0.5 * G[G_KB, i]
+        G[G_KD, i] = 2.35 / D
         a2 = 0.25 * D * D
         G[G_VR, i] = nu / a2 * G[G_AC, i]
         G[G_KR, i] = nu / (pr * a2) * G[G_AC, i]

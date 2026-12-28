@@ -151,7 +151,7 @@ class Session:
         m = self.sim.model
         if not len(m.cyl_f):
             return None
-        cf, x = m.cyl_f, m.crank
+        cf, x = m.cyl_f, m.crank[0]
 
         def avg(k):
             return float(cf[:, k].mean())

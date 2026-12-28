@@ -32,15 +32,16 @@ NGEO = 25  # G_PK, G_KD: production and decay coefficients of turbulence; G_K2: 
 
 # --- nodes
 (N_WALL, N_VOLUME, N_JUNCTION, N_ATMOSPHERE) = range(4)
-(NI_KIND, NI_P0, NI_NP, NI_CYL, NI_K0, NI_NK, NI_LAT) = range(7)
-NNI = 7  # NI_LAT = 1: a cell of a chamber that is resolved in three dimensions
+(NI_KIND, NI_P0, NI_NP, NI_CYL, NI_K0, NI_NK, NI_FUEL) = range(7)
+NNI = 7  # NI_FUEL: injector that feeds this node, or -1
 (NF_M, NF_E, NF_M1, NF_M2, NF_V, NF_T, NF_P, NF_PDOT, NF_HA, NF_TW, NF_PBAR, NF_Y1, NF_Y2,
  NF_R, NF_CP, NF_DM, NF_DE, NF_DM1, NF_DM2, NF_TAMB, NF_DV, NF_TBURN, NF_K) = range(23)
 NNF = 23  # NF_TBURN: temperature of the not yet scavenged burned gas in a chamber; NF_K: turbulence energy per kg
 
 # --- ports: one pipe end attached to one node
-(PI_CELL, PI_FACE, PI_SIGN, PI_NODE, PI_VALVE, PI_RAD, PI_SRC, PI_PIPE, PI_GROUP, PI_FUEL) = range(10)
-NPI = 10  # PI_GROUP >= 0: several volumes share this pipe end (rotary ports); PI_FUEL: injector or -1
+(PI_CELL, PI_FACE, PI_SIGN, PI_NODE, PI_VALVE, PI_RAD, PI_SRC, PI_PIPE, PI_GROUP, PI_FUEL, PI_LAT) = range(11)
+NPI = 11  # PI_GROUP >= 0: several volumes share this pipe end (rotary ports); PI_FUEL: injector or -1;
+# PI_LAT: window of a three-dimensional chamber this pipe looks into, or -1
 (PF_A, PF_KIN, PF_NX, PF_NY, PF_NZ, PF_DELTA, PF_MDOT, PF_V, PF_STRAT, PF_PS, PF_FUEL, PF_T,
  PF_NOISE, PF_SHARE, PF_K) = range(15)
 NPF = 15
@@ -50,23 +51,26 @@ NPF = 15
 (VI_KIND, VI_CYL, VI_TAB, VI_CTRL, VI_PORT, VI_ROT, VI_TAB2, VI_CTRL2, VI_REF, VI_DYN, VI_SIDE) = range(11)
 NVI = 11
 # V_CAM: VI_TAB lift over angle, VI_TAB2 effective area over lift, VI_CTRL angle shift, VI_CTRL2 tall cam
-# V_RELIEF: VI_REF node whose pressure is watched, VI_CTRL duty signal; VI_SIDE watch mode
+# V_RELIEF: VI_REF node whose pressure is watched (or -2 - cell), VI_CTRL duty signal; VI_SIDE watch mode
+(WATCH_SENSE, WATCH_INLET, WATCH_DROP, WATCH_VACUUM) = range(4)
 (VF_AREA, VF_PHASE, VF_MIN, VF_X, VF_XDOT, VF_OMEGA, VF_DAMP, VF_GAIN, VF_XMAX, VF_WIDTH,
  VF_NOW, VF_REST, VF_DP, VF_RATIO, VF_LMAX, VF_MASS, VF_KC, VF_KS, VF_F0, VF_LASH, VF_HEAD,
  VF_HIT, VF_VSEAT, VF_TAU, VF_P0, VF_P1, VF_SCALE2, VF_EXTRA, VF_CAM, VF_PSIDE, VF_CSIDE, VF_CD2) = range(32)
 NVF = 32
+# V_CAM: XMAX nominal duration, WIDTH lift at the end of the area table, CAM angle of largest lift,
+# KC valve train stiffness, KS spring rate, F0 seat force, HIT impulse of impacts since last read
 
 # --- radiation loads
 (R_W, R_V, R_N1, R_D1, R_D2, R_TAU, R_Z, R_H, R_Z0, R_UPREV, R_Y) = range(11)
 NRAD = 11
 
 # --- necks: lumped 0D connections between two nodes (tone holes, orifices, jets, reeds, compressors)
-(K_A, K_B, K_VALVE, K_RAD, K_SRC, K_KIND, K_CTRL, K_FUEL) = range(8)
+(K_A, K_B, K_VALVE, K_RAD, K_SRC, K_KIND, K_CTRL, K_MACH) = range(8)  # K_MACH: row in turbo arrays
 NKI = 8
 (NK_PLAIN, NK_JET, NK_COMPRESSOR, NK_TURBINE, NK_BLOWER, NK_SPEAKER) = range(6)
 (KF_AREA, KF_LEN, KF_CDF, KF_CDR, KF_MDOT, KF_DP, KF_AEFF, KF_ALPHA, KF_BETA, KF_RHO, KF_Q,
- KF_P1, KF_P2, KF_P3, KF_P4, KF_P5, KF_P6, KF_P7, KF_P8, KF_S1, KF_S2, KF_S3, KF_RV, KF_KAPPA, KF_DH, KF_STRAT) = range(26)
-NKF = 26  # KF_DH: work done on each kilogram that passes, J/kg
+ KF_P1, KF_P2, KF_P3, KF_P4, KF_P5, KF_P6, KF_P7, KF_P8, KF_S1, KF_S2, KF_S3, KF_RV, KF_KAPPA, KF_DH) = range(25)
+NKF = 25  # KF_DH: work done on each kilogram that passes, J/kg
 
 # --- turbomachines and blowers: a neck plus a place on a shaft
 (TI_KIND, TI_NECK, TI_ROT, TI_CTRL, TI_MAP) = range(5)
@@ -97,15 +101,17 @@ NCI = 12
  CF_KNOCKC, CF_MEND, CF_POSC, CF_VOSC, CF_RETARD, CF_KSTEP,  # end-gas burn, pressure ringing, knock control
  CF_SOI, CF_DOI, CF_PILOT, CF_PLEAD, CF_LAMBDA, CF_OCT, CF_FRAC, CF_PREMIX,  # injection
  CF_QHEAD, CF_QPIST, CF_QLIN, CF_SIDE, CF_SLAP, CF_MREC, CF_MSTART, CF_CREV, CF_FUELB, CF_CA10, CF_CA90, CF_CA10O, CF_CA90O,
- CF_UPIGN, CF_MFILM) = range(106)
-NCF = 106
+ CF_UPIGN, CF_TSHARE) = range(106)
+NCF = 106  # CF_TSHARE: share of the inflow's energy that the ports turn into tumble
 (B_NONE, B_WIEBE, B_FLAME, B_DIESEL) = range(4)
 
 # --- shafts, one row each; row 0 is the main engine shaft
 (X_ANGLE, X_OMEGA, X_MODE, X_INERTIA, X_TGAS, X_TFRIC, X_TLOAD, X_TNET, X_REVS, X_FA, X_FB,
- X_FC, X_FD, X_VDISP, X_STROKE, X_NREV, X_TAVG, X_CUT, X_LOADSPD, X_TEXT, X_ENGINE, X_STARTER, X_ACC,
- X_SRPM, X_SLIMIT, X_SIDLE, X_SLOAD, X_SSTART, X_DYNO, X_PEAK, X_FUELCUT, X_TBRAKE) = range(32)
-NX = 32  # X_S...: slots in ctrl that hold this shaft's targets
+ X_FC, X_FD, X_VDISP, X_STROKE, X_NREV, X_TAVG, X_CUT, X_LOADSPD, X_TEXT, X_ENGINE, X_ACC,
+ X_SRPM, X_FUELCUT, X_LIMFUEL, X_TEXTAVG, X_TSHOW) = range(27)
+NX = 27  # X_ENGINE: has pistons; X_SRPM: slot in ctrl with the speed a dyno holds; X_ACC: accessory
+# torque at 6000 rpm; X_TSHOW: gas torque of the last step; X_LIMFUEL: the limiter cuts fuel instead of spark; X_TEXT: turbos, blowers, loads
+REV_WRAP = 4320.0  # shaft angles restart here: a multiple of 360, 720, 1080 and 1440 degrees
 (MODE_DYNO, MODE_FREE) = range(2)
 
 # --- loads on shafts
@@ -121,16 +127,23 @@ NQI = 4
 (QF_T, QF_RATIO, QF_NOW, QF_SLIP, QF_EFF) = range(5)
 NQF = 5
 
-# --- injectors at ports
-(JF_LAMBDA, JF_FILM, JF_TAU, JF_MASS, JF_RICH) = range(5)
-NJF = 5
+# --- injectors that feed a node or a pipe end
+(JF_LAMBDA, JF_FILM, JF_TAU, JF_MASS, JF_RICH, JF_HV, JF_FLOWREF, JF_USED) = range(8)
+NJF = 8  # LAMBDA <= 0: follow the live control; MASS: fuel on the wall; HV: enthalpy of the vapour;
+# RICH, FLOWREF: richer by RICH below the air flow FLOWREF (carburettors); USED: fuel since last read
 (JI_CTRL,) = range(1)
 NJI = 1
 
-# --- faces inside chambers that are resolved in three dimensions
-(AI_A, AI_B) = range(2)
-(AF_AL, AF_MD, AF_RES, AF_K) = range(4)  # area / length, mass flow, linear and quadratic resistance
+# --- chambers whose sound field is resolved in three dimensions
+(AI_A, AI_B) = range(2)  # faces: cells on both sides
+(AF_AL, AF_Q, AF_RES, AF_K) = range(4)  # area / length, volume flow, linear and quadratic resistance
 NAF = 4
+(CL_P, CL_IV, CL_Q, CL_R) = range(4)  # cells: pressure deviation, 1/volume, inflow of ports, net inner inflow
+NCL = 4
+(GI_NODE, GI_FIRST, GI_N) = range(3)  # windows: node, range in the list of cells a pipe end covers
+(GF_P, GF_R, GF_IV, GF_Q) = range(4)  # mean pressure deviation, its rate, 1/volume, inflow of this step
+(OI_NODE, OI_C0, OI_C1, OI_F0, OI_F1) = range(5)  # chambers: node, ranges of cells and faces
+# cham_f: sqrt(sum of face area / length over cell volume, halved), 1/m: sets the stable step
 
 # --- live controls (written by Python, low-pass filtered inside the kernel)
 (U_RPM, U_THROTTLE, U_SPARK, U_LAMBDA, U_LOAD, U_IGN, U_FUEL, U_LIMIT, U_BLOW, U_WASTEGATE,
@@ -145,7 +158,7 @@ NU = 256
 NHF = 6
 
 # --- probes
-(P_PIPE, P_NODE, P_TAP) = range(3)
+(P_PIPE, P_NODE, P_TAP) = range(3)  # tap: (P_TAP, row, array, column)
 (A_NODE, A_VALVE, A_NECK, A_CYL, A_ROT, A_TURBO, A_PORT, A_LOAD) = range(8)  # arrays a tap can read
 PROBE_CH = 7  # p, T, rho, u, y1, y2, turbulence energy
 SRC_CH = 4  # volume flow out, exit velocity, exit density, exit temperature
@@ -161,4 +174,5 @@ Model = namedtuple("Model", (
     "S Z W G TH DIS modes "
     "pipe_i ports_i ports_f nodes_i nodes_f nk_list valves_i valves_f tabs rad "
     "necks_i necks_f cyl_i cyl_f crank ctrl ctrl_f perf_i perf_f probes_i probes_f "
-    "react diag amb hist turbo_i turbo_f maps loads_i loads_f links_i links_f inj_i inj_f lat_i lat_f").split())
+    "react diag amb hist turbo_i turbo_f maps loads_i loads_f links_i links_f inj_i inj_f "
+    "lat_i lat_f lat_c win_i win_f win_l cham_i cham_f rnd").split())

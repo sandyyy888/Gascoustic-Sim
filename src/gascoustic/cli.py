@@ -110,7 +110,7 @@ def cmd_render(args):
         s.sim.set("rpm", a[0], now=True)
         from .net import layout as L
 
-        s.sim.model.crank[L.X_OMEGA] = a[0] * math.pi / 30
+        s.sim.model.crank[0, L.X_OMEGA] = a[0] * math.pi / 30
     if args.throttle is not None:
         s.sim.set("throttle", args.throttle, now=True)
     _set(s, args.set)
@@ -166,7 +166,7 @@ def cmd_sweep(args):
     def one(rpm):
         s = Session(load(args.config), args.rate)
         s.sim.set("rpm", rpm, now=True)
-        s.sim.model.crank[L.X_OMEGA] = rpm * math.pi / 30
+        s.sim.model.crank[0, L.X_OMEGA] = rpm * math.pi / 30
         if args.throttle is not None:
             s.sim.set("throttle", args.throttle, now=True)
         _set(s, args.set)

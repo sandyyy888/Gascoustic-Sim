@@ -15,6 +15,10 @@ from .layout import *  # noqa: F401,F403
 
 DEG = pi / 180.0
 KERNEL = 1.0e-3  # radius of the flame kernel left by the spark, m
+C_BETA, C_EPS = 1.5, 5.5  # mean flow -> turbulence and its decay; give u' = 0.5 mean piston speeds at top
+# dead centre without tumble (Hill & Zhang 1994) and 0.8 to 1.0 with strong tumble
+FLAME = 1.6  # speed at which a fully grown flame swallows fresh gas, over u'. Correlations scatter from 1 to 2
+# (Guelder 1984; Keck 1982); this value makes the main burn last 18 to 25 degrees, as usual at full load
 
 
 @nb.njit(**INLINE)
@@ -151,19 +155,19 @@ def stir(m, c, n, dt, V0, V1):
             m_in += x
     B = cf[c, CF_BORE]
     h = max(V1 / (0.25 * pi * B * B), 1e-3)
-    li = min(0.5 * h, 0.21 * B)
+    L = min(h, 0.5 * B)  # size of the largest eddies
     KM, KR, KT = cf[c, CF_KM], cf[c, CF_TUMB], cf[c, CF_KT]
-    s = cf[c, CF_TRAVEL + 0] * 0.0 + m.cyl_f[c, CF_MFILM]  # CF_MFILM holds the tumble share of the ports
+    s = cf[c, CF_TSHARE]
     up = sqrt(max(KT, 0.0) * (2.0 / 3.0))
     # decay of the mean motion into turbulence, per kg
-    q = 0.3307 * sqrt(max(KT, 1e-6)) / li
+    q = 0.3307 * C_BETA * sqrt(max(KT, 1e-6)) / L
     tall = min(max((h / B - 0.30) / 0.55, 0.0), 1.0)
     q_tumble = q * (0.12 + 1.6 * (1.0 - tall))
     squeeze = -(V1 - V0) / max(V1, 1e-9)  # relative density rise during this step
     g = dt / ma
     p_m = KM * (1.0 - exp(-q * dt))
     p_t = KR * (1.0 - exp(-q_tumble * dt))
-    eps = up * up * up / li
+    eps = C_EPS * up * up * up / L
     KM += g * ((1.0 - s) * e_in - m_in * KM) - p_m
     KR += g * (s * e_in - m_in * KR) - p_t + KR * squeeze * (0.5 if tall > 0.0 else 0.0)
     KT += p_m + p_t - g * m_in * KT + (2.0 / 3.0) * KT * squeeze
@@ -239,7 +243,7 @@ def burn(m, c, n, s_ang, dt):
         if mu <= 1e-3 * ma:
             return 0.0
         p = nf[n, NF_P]
-        Tu = cf[c, CF_TIGN] * exp(0.25 * log(max(p / cf[c, CF_PIGN], 0.05)))
+        Tu = cf[c, CF_TIGN] * exp(0.237 * log(max(p / cf[c, CF_PIGN], 0.05)))
         y1u = min(cf[c, CF_RES], 0.6)
         y2u = cf[c, CF_MF0] / ma
         phi = y2u * afr / max(1.0 - y1u - y2u, 1e-9)
@@ -265,12 +269,12 @@ def burn(m, c, n, s_ang, dt):
             return 0.0
         # turbulence of the unburned gas: from the chamber model, squeezed by the growing flame
         up = cf[c, CF_UP] * cf[c, CF_RAND1] * exp(0.333 * log(max(rho * V / ma, 1.0)))
-        li = 0.7 * min(h, 0.02) + 1e-3  # integral length scale follows the chamber height
+        li = min(max(0.25 * h, 1.2e-3), 0.012)  # eddies near top dead centre: about a quarter of the height
         nu = 1.5e-5 * exp(1.7 * log(Tu / 300.0)) * 101325.0 / p
         micro = li * sqrt(15.0 / max(up * li / nu, 15.0))  # Taylor microscale
         z = r / li * cf[c, CF_RAND2]
-        grow = 1.0 - 1.0 / sqrt(1.0 + 3.0 * z * z)  # small kernels feel only small eddies
-        me = min(me + dt * rho * area * (up * grow + sl), ma)
+        grow = 1.0 - 1.0 / sqrt(1.0 + z * z)  # small kernels feel only small eddies
+        me = min(me + dt * rho * area * (FLAME * up * grow + sl), ma)
         # the wrinkled front consumes faster than a smooth one while eddies stretch it
         dmb = min(dt * (rho * area * sl + (me - mb) * sl / micro), me - mb)
         cf[c, CF_FME], cf[c, CF_FMB] = me, mb + dmb
@@ -512,7 +516,7 @@ def knock_integral(m, dt):
             continue  # nothing left that could knock
         n = ci[c, CI_NODE]
         p = nf[n, NF_P]
-        Tu = cf[c, CF_TIGN] * exp(0.25 * log(max(p / cf[c, CF_PIGN], 0.05)))
+        Tu = cf[c, CF_TIGN] * exp(0.237 * log(max(p / cf[c, CF_PIGN], 0.05)))
         tau = 17.68e-3 * (cf[c, CF_OCT] / 100.0) ** 3.402 * exp(-1.7 * log(p / 101325.0) + 3800.0 / Tu)
         cf[c, CF_KNOCK] += dt / tau
         if cf[c, CF_KNOCK] >= 1.0 and ci[c, CI_COMB] == B_FLAME:

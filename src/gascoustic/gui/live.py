@@ -238,7 +238,7 @@ class Live(threading.Thread):
             return
         m = self.session.sim.model
         free = value == "free"
-        m.crank[L.X_MODE] = 1 if free else 0
+        m.crank[0, L.X_MODE] = 1 if free else 0
         m.ctrl[L.U_STARTER] = 1.0 if free else 0.0
         if not free:
             m.ctrl[L.U_RPM] = max(self.session.sim.rpm, 600.0)
@@ -429,7 +429,7 @@ class Live(threading.Thread):
                 continue
             unit = "switch" if k.startswith(("hole", "tone")) and d["hi"] == 1.0 else d["unit"]
             add(k, d["label"], d["lo"], d["hi"], 1 if unit == "switch" else 0.01, unit, scale=d.get("scale", 1.0))
-        self.send({"type": "controls", "items": items, "mode": "free" if len(m.cyl_i) and m.crank[L.X_MODE] > 0.5 else "dyno"})
+        self.send({"type": "controls", "items": items, "mode": "free" if len(m.cyl_i) and m.crank[0, L.X_MODE] > 0.5 else "dyno"})
 
     # --- real-time loop -----------------------------------------------------------------------------
     def _tick(self):
@@ -549,14 +549,14 @@ class Live(threading.Thread):
             if self.detail == "auto" and now - self.slow_since > 3.0 and s.rate > RATES[0]:
                 lower = [r for r in RATES if r < s.rate][-1]
                 keep = self._control_values()
-                mode = s.sim.model.crank[L.X_MODE] if len(s.sim.model.cyl_i) else 0
+                mode = s.sim.model.crank[0, L.X_MODE] if len(s.sim.model.cyl_i) else 0
                 self.send({"type": "busy", "text": "This computer needs a coarser grid for live sound; adjusting"})
                 self.project = parse_text(self.text, self.project.name)
                 self._build(self.project, float(lower))
                 for k, v in keep.items():
                     self.session.sim.set(k, v)
                 if mode:
-                    self.session.sim.model.crank[L.X_MODE] = mode
+                    self.session.sim.model.crank[0, L.X_MODE] = mode
                 self._announce()
         else:
             self.slow_since = None

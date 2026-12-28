@@ -12,6 +12,10 @@ import numpy as np
 from .._jit import FAST, INLINE
 from .flow import gas, temperature
 from .layout import *  # noqa: F401,F403
+from .machines import blower, compressor, inject, orifice_mdot, speaker, turbine
+
+
+JET_K = 0.07  # turbulence energy of a breaking jet over the square of its excess speed (u'/v = 0.21)
 
 
 @nb.njit(**INLINE)
@@ -24,22 +28,6 @@ def wave_jump(dv, Zc, pb, k):
     b = B * k / pb
     x = 0.5 * (b + sqrt(b * b + 4.0 * B)) if dv > 0 else 0.5 * (b - sqrt(b * b + 4.0 * B))
     return max(x, -0.95 * pb)
-
-
-@nb.njit(**FAST)
-def orifice_mdot(cda, pu, Tu, R, cp, pd):
-    """Quasi-steady compressible nozzle flow from stagnation (pu, Tu) to static pressure pd."""
-    if pd >= pu or cda <= 0.0:
-        return 0.0
-    g1 = R / cp  # (gamma - 1)/gamma
-    g = 1.0 / (1.0 - g1)
-    zc = 2.0 / (g + 1.0)
-    z = exp(g1 * log(pd / pu))
-    pr = pd / pu
-    if z < zc:
-        z = zc
-        pr = exp(log(zc) / g1)
-    return cda * pu * pr / (R * Tu * z) * sqrt(2.0 * cp * Tu * (1.0 - z))
 
 
 @nb.njit(**FAST)
@@ -194,60 +182,6 @@ def port_solve(p0, T0, R0, cp0, a, kin, ZA, rb, vb, pb, cb, Rb, cpb):
 
 
 @nb.njit(**INLINE)
-def tab_lookup(tabs, k, x):
-    """Linear interpolation in table k, x in [0, 1]."""
-    n = tabs.shape[1] - 1
-    s = min(max(x, 0.0), 1.0) * n
-    i = max(min(int(s), n - 1), 0)  # clamped as an integer, so even a NaN cannot leave the table
-    f = s - i
-    return tabs[k, i] * (1.0 - f) + tabs[k, i + 1] * f
-
-
-@nb.njit(**FAST)
-def openings(m, dt):
-    """Current effective area of every valve, throttle, hole and reed."""
-    vi, vf = m.valves_i, m.valves_f
-    for k in range(vi.shape[0]):
-        kind = vi[k, VI_KIND]
-        if kind == V_CONST:
-            vf[k, VF_NOW] = vf[k, VF_AREA]
-        elif kind == V_TABLE:
-            c = vi[k, VI_CYL]
-            per = m.cyl_f[c, CF_PERIOD]
-            ph = vf[k, VF_PHASE]
-            if vi[k, VI_CTRL] >= 0:
-                ph += m.ctrl_f[vi[k, VI_CTRL]]  # live cam phasing
-            a = (m.cyl_f[c, CF_ANG] - ph) / per
-            a -= np.floor(a)
-            vf[k, VF_NOW] = vf[k, VF_MIN] + vf[k, VF_AREA] * tab_lookup(m.tabs, vi[k, VI_TAB], a)
-        elif kind == V_CONTROL:
-            u = m.ctrl_f[vi[k, VI_CTRL]]
-            if vi[k, VI_CTRL] == U_THROTTLE:
-                u = max(u, m.ctrl_f[U_SPARE])  # idle air control
-            vf[k, VF_NOW] = vf[k, VF_MIN] + vf[k, VF_AREA] * tab_lookup(m.tabs, vi[k, VI_TAB], u)
-        else:  # reed, lip or petal: one mass-spring-damper pushed by the pressure difference
-            om = vf[k, VF_OMEGA]
-            stiff = 1.0
-            if vi[k, VI_CTRL] >= 0:  # lip tension: raises the resonance and the stiffness together
-                q = max(m.ctrl_f[vi[k, VI_CTRL]], 0.05)
-                om *= q
-                stiff = q * q
-            x, v = vf[k, VF_X], vf[k, VF_XDOT]
-            nsub = max(1, int(om * dt * 4.0) + 1)
-            h = dt / nsub
-            tgt = vf[k, VF_REST] + vf[k, VF_GAIN] / stiff * vf[k, VF_DP]
-            for _ in range(nsub):
-                v += h * (om * om * (tgt - x) - 2.0 * vf[k, VF_DAMP] * om * v)
-                x += h * v
-                if x < 0.0:
-                    x, v = 0.0, 0.0
-                elif x > vf[k, VF_XMAX]:
-                    x, v = vf[k, VF_XMAX], -0.2 * v
-            vf[k, VF_X], vf[k, VF_XDOT] = x, v
-            vf[k, VF_NOW] = vf[k, VF_MIN] + vf[k, VF_WIDTH] * x
-
-
-@nb.njit(**INLINE)
 def rad_begin(rad, q, dt):
     """Radiation load p = Z0 U + H for this step (second-order model of Silva et al. 2009,
     integrated with the trapezoidal rule)."""
@@ -280,14 +214,19 @@ def rad_end(rad, q, dt, U):
 def neck_begin(m, k, dt):
     """Half-step response of a lumped neck: mdot = alpha + beta (pa - pb)."""
     ki, kf, nf = m.necks_i, m.necks_f, m.nodes_f
-    a, b = ki[k, K_A], ki[k, K_B]
-    area = kf[k, KF_AREA]
-    if ki[k, K_VALVE] >= 0:
-        area = m.valves_f[ki[k, K_VALVE], VF_NOW]
-    kf[k, KF_AEFF] = area
+    a, b, kind, valve = ki[k, K_A], ki[k, K_B], ki[k, K_KIND], ki[k, K_VALVE]
     pa, pb = nf[a, NF_PBAR], nf[b, NF_PBAR]
-    if ki[k, K_VALVE] >= 0:
-        m.valves_f[ki[k, K_VALVE], VF_DP] = pa - pb
+    if kind == NK_BLOWER:
+        blower(m, k, ki[k, K_MACH], dt)
+        return
+    if kind == NK_SPEAKER:
+        speaker(m, k, dt)
+        return
+    area = kf[k, KF_AREA]
+    if valve >= 0:
+        area = m.valves_f[valve, VF_NOW]
+        m.valves_f[valve, VF_DP], m.valves_f[valve, VF_PSIDE], m.valves_f[valve, VF_CSIDE] = pa - pb, pa, pb
+    kf[k, KF_AEFF] = area
     if area < 1e-10:
         kf[k, KF_ALPHA] = kf[k, KF_BETA] = kf[k, KF_MDOT] = 0.0
         return
@@ -297,7 +236,10 @@ def neck_begin(m, k, dt):
         rad_begin(m.rad, ki[k, K_RAD], dt)
         rz, H = m.rad[ki[k, K_RAD], R_Z0], m.rad[ki[k, K_RAD], R_H]
     md = kf[k, KF_MDOT]
-    src = kf[k, KF_DP] - H
+    push, slope = 0.0, 0.0
+    if kind == NK_COMPRESSOR:
+        push, slope = compressor(m, k, ki[k, K_MACH])
+    src = kf[k, KF_DP] - H + push
     dp = pa - pb + src
     fwd = (md > 0.0) if abs(md) > 1e-12 else (dp > 0.0)
     up, dn = (a, b) if fwd else (b, a)
@@ -306,14 +248,19 @@ def neck_begin(m, k, dt):
     kf[k, KF_RHO] = rho
     kap = 0.5 / (rho * (cd * area) ** 2)
     pu, pd = nf[up, NF_PBAR], nf[dn, NF_PBAR]
-    if pu - pd > 0.03 * pu:  # compressible (possibly choked) resistance
+    if kind == NK_TURBINE:
+        kap = turbine(m, k, ki[k, K_MACH], pu, pd, nf[up, NF_T], nf[up, NF_R], nf[up, NF_CP])
+    elif kind != NK_COMPRESSOR and pu - pd > 0.03 * pu:  # compressible (possibly choked) resistance
         q = orifice_mdot(cd * area, pu, nf[up, NF_T], nf[up, NF_R], nf[up, NF_CP], pd)
         kap = (pu - pd) / (q * q)
+    elif kind == NK_COMPRESSOR:
+        kap = 0.0  # the map already contains the losses
     Rl = rz / rho + kf[k, KF_RV]
     h = 0.5 * dt * area / kf[k, KF_LEN]
-    # implicit half step for the mid-step flow: x + h(kap |x| x + Rl x) = md + h dp
-    c1 = 1.0 + h * Rl
-    rhs = md + h * dp
+    # implicit half step for the mid-step flow: x + h (kap |x| x + (Rl - slope) x) = md + h (dp - slope md)
+    c1 = max(1.0 + h * (Rl - slope), 0.2)
+    src -= slope * md
+    rhs = md + h * (pa - pb + src)
     x = 2.0 * abs(rhs) / (c1 + sqrt(c1 * c1 + 4.0 * h * kap * abs(rhs)))
     den = c1 + h * kap * x
     kf[k, KF_KAPPA] = h * kap * x
@@ -348,7 +295,7 @@ def temperature_h(TH, h, y1, y2, T):
 
 
 @nb.njit(**INLINE)
-def put_flux(m, e, v, ps, rs, h0, z1, z2, Ts):
+def put_flux(m, e, v, ps, rs, h0, z1, z2, Ts, tk):
     """Store the flux through pipe end e; returns the mass flow into the node."""
     W, pi_, pf = m.W, m.ports_i, m.ports_f
     fc, s = pi_[e, PI_FACE], pi_[e, PI_SIGN]
@@ -360,10 +307,82 @@ def put_flux(m, e, v, ps, rs, h0, z1, z2, Ts):
     W[W_F + 2, fc] = keep * W[W_F + 2, fc] + s * fm * h0
     W[W_F + 3, fc] = keep * W[W_F + 3, fc] + s * fm * z1
     W[W_F + 4, fc] = keep * W[W_F + 4, fc] + s * fm * z2
+    W[W_F + 5, fc] = keep * W[W_F + 5, fc] + s * fm * tk
     W[W_PS, fc] = keep * W[W_PS, fc] + ps * q
     md = -fm * pf[e, PF_A]
     pf[e, PF_MDOT], pf[e, PF_V], pf[e, PF_PS], pf[e, PF_T] = md, v, ps, Ts
     return md
+
+
+@nb.njit(**INLINE)
+def ports_answer(m, e0, e1, pbar, T0, R0, cp0):
+    """Pipe ends at a junction answer to its pressure p with mdot_in = num - den p."""
+    W, pi_, pf = m.W, m.ports_i, m.ports_f
+    num = den = 0.0
+    for e in range(e0, e1):
+        i, s = pi_[e, PI_CELL], pi_[e, PI_SIGN]
+        row = W_R if s > 0 else W_L
+        rb, vb, pb, cb = W[row, i], s * W[row + 1, i], W[row + 2, i], W[W_C, i]
+        Zc = rb * cb
+        kk = 0.5 + 0.5 * pb / (rb * cb * cb)
+        ps = pbar + pf[e, PF_DELTA]
+        W2 = Zc * Zc * max(1.0 + kk * (ps / pb - 1.0), 0.1)
+        Wv = sqrt(W2)
+        v = vb + (ps - pb) / Wv
+        if v > 0.0:
+            rho = ps / (R0 * max(T0 - 0.5 * v * v / cp0, 0.5 * T0))
+        else:
+            rho = 1.0 / (1.0 / rb - (ps - pb) / W2)
+        a = pf[e, PF_A] * rho
+        num += a * ((pb - pf[e, PF_DELTA]) / Wv - vb)
+        den += a / Wv
+    return num, den
+
+
+@nb.njit(**INLINE)
+def necks_answer(m, n, skip):
+    """The same for the necks of node n: they answer with mdot = alpha + beta (pa - pb)."""
+    nf = m.nodes_f
+    num = den = 0.0
+    for j in range(m.nodes_i[n, NI_K0], m.nodes_i[n, NI_K0] + m.nodes_i[n, NI_NK]):
+        k = m.nk_list[j]
+        if k == skip:
+            continue
+        al, be = m.necks_f[k, KF_ALPHA], m.necks_f[k, KF_BETA]
+        if m.necks_i[k, K_A] == n:
+            num -= al - be * nf[m.necks_i[k, K_B], NF_PBAR]
+        else:
+            num += al + be * nf[m.necks_i[k, K_A], NF_PBAR]
+        den += be
+    return num, den
+
+
+@nb.njit(**INLINE)
+def storage(m, n, dt):
+    """Mass admittance of the gas stored in a junction with volume."""
+    nf = m.nodes_f
+    if nf[n, NF_V] <= 0.0:
+        return 0.0
+    g0 = nf[n, NF_CP] / (nf[n, NF_CP] - nf[n, NF_R])
+    return nf[n, NF_V] / (g0 * nf[n, NF_R] * nf[n, NF_T] * 0.55 * dt)
+
+
+@nb.njit(**FAST)
+def neck_between_junctions(m, k, dt):
+    """Both ends of the neck react at once. Solve for its flow, then freeze it, so that the two
+    junctions see the same number and no mass is lost."""
+    nf, ni = m.nodes_f, m.nodes_i
+    p, y = [0.0, 0.0], [0.0, 0.0]
+    for s in range(2):
+        n = m.necks_i[k, K_A + s]
+        num, den = ports_answer(m, ni[n, NI_P0], ni[n, NI_P0] + ni[n, NI_NP], nf[n, NF_PBAR], nf[n, NF_T], nf[n, NF_R], nf[n, NF_CP])
+        a, b = necks_answer(m, n, k)
+        c = storage(m, n, dt)
+        den += b + c
+        p[s], y[s] = (num + a + c * nf[n, NF_P]) / den, 1.0 / den
+    al, be = m.necks_f[k, KF_ALPHA], m.necks_f[k, KF_BETA]
+    m.necks_f[k, KF_ALPHA] = (al + be * (p[0] - p[1])) / (1.0 + be * (y[0] + y[1]))
+    m.necks_f[k, KF_BETA] = 0.0
 
 
 @nb.njit(**FAST)
@@ -384,37 +403,13 @@ def junction(m, n, dt):
     stored = nf[n, NF_V] > 0.0
     T0, R0, cp0 = nf[n, NF_T], nf[n, NF_R], nf[n, NF_CP]
     g0 = cp0 / (cp0 - R0)
-    Y0 = nf[n, NF_V] / (g0 * R0 * T0 * 0.55 * dt) if stored else 0.0  # mass admittance of the volume
-    num0, den0 = Y0 * pn, Y0
-    for j in range(k0, k1):  # necks answer with mdot = alpha + beta (pa - pb)
-        k = m.nk_list[j]
-        al, be = m.necks_f[k, KF_ALPHA], m.necks_f[k, KF_BETA]
-        if m.necks_i[k, K_A] == n:
-            num0 -= al - be * nf[m.necks_i[k, K_B], NF_PBAR]
-        else:
-            num0 += al + be * nf[m.necks_i[k, K_A], NF_PBAR]
-        den0 += be
+    Y0 = storage(m, n, dt)
+    num0, den0 = necks_answer(m, n, -1)
+    num0, den0 = num0 + Y0 * pn, den0 + Y0
     pbar = nf[n, NF_PBAR]
-    for it in range(12):
-        num, den = num0, den0
-        for e in range(e0, e1):
-            i, s = pi_[e, PI_CELL], pi_[e, PI_SIGN]
-            row = W_R if s > 0 else W_L
-            rb, vb, pb, cb = W[row, i], s * W[row + 1, i], W[row + 2, i], W[W_C, i]
-            Zc = rb * cb
-            kk = 0.5 + 0.5 * pb / (rb * cb * cb)
-            ps = pbar + pf[e, PF_DELTA]
-            W2 = Zc * Zc * max(1.0 + kk * (ps / pb - 1.0), 0.1)
-            Wv = sqrt(W2)
-            v = vb + (ps - pb) / Wv
-            if v > 0.0:
-                rho = ps / (R0 * max(T0 - 0.5 * v * v / cp0, 0.5 * T0))
-            else:
-                rho = 1.0 / (1.0 / rb - (ps - pb) / W2)
-            a = pf[e, PF_A] * rho
-            num += a * ((pb - pf[e, PF_DELTA]) / Wv - vb)
-            den += a / Wv
-        new = max(num / den, 0.02 * pn)
+    for _ in range(12):
+        num, den = ports_answer(m, e0, e1, pbar, T0, R0, cp0)
+        new = max((num0 + num) / (den0 + den), 0.02 * pn)
         done = abs(new - pbar) < 1e-7 * pn  # the outflow is rescaled below, so mass closes exactly
         pbar = new
         if done:
@@ -422,7 +417,7 @@ def junction(m, n, dt):
     nf[n, NF_PBAR] = pbar
 
     # everything that flows in
-    mi = hi = z1i = z2i = 0.0
+    mi = hi = z1i = z2i = ki = 0.0
     mo = 0.0
     for e in range(e0, e1):
         i, s = pi_[e, PI_CELL], pi_[e, PI_SIGN]
@@ -440,8 +435,10 @@ def junction(m, n, dt):
                 v, ps, rs = vb, pb, rb  # supersonic arrival
             Ts = ps / (rs * (TH[0, 12] + y1 * TH[1, 12] + y2 * TH[2, 12]))
             h0 = enthalpy(TH, Ts, y1, y2) + 0.5 * v * v
-            md = put_flux(m, e, v, ps, rs, h0, y1, y2, Ts)
+            tk = m.S[TKE, i] / m.S[RHO, i]
+            md = put_flux(m, e, v, ps, rs, h0, y1, y2, Ts, tk)
             mi += md
+            ki += md * tk
             hi += md * h0
             z1i += md * y1
             z2i += md * y2
@@ -461,13 +458,22 @@ def junction(m, n, dt):
         x = x if a == n else -x  # positive: leaving this junction
         other = b if a == n else a
         if x < 0.0:
-            h0 = enthalpy(TH, nf[other, NF_T], nf[other, NF_Y1], nf[other, NF_Y2])
+            h0 = enthalpy(TH, nf[other, NF_T], nf[other, NF_Y1], nf[other, NF_Y2]) + m.necks_f[k, KF_DH]
             mi -= x
+            w = min(x / (max(m.necks_f[k, KF_RHO], 0.05) * max(m.necks_f[k, KF_AEFF], 1e-8)), 400.0)
+            ki -= x * JET_K * w * w
             hi -= x * h0
             z1i -= x * nf[other, NF_Y1]
             z2i -= x * nf[other, NF_Y2]
         else:
             nout += x
+    if m.nodes_i[n, NI_FUEL] >= 0:
+        j = m.nodes_i[n, NI_FUEL]
+        x = inject(m, j, mi - z1i - z2i, z2i, dt)
+        mi += x
+        z2i += x
+        hi += x * m.inj_f[j, JF_HV]
+    nf[n, NF_K] = ki / mi if mi > 1e-12 else 0.0
     if stored:
         add_flow(nf, n, mi, hi, z1i, z2i)
         h0, z1, z2, f = enthalpy(TH, T0, nf[n, NF_Y1], nf[n, NF_Y2]), nf[n, NF_Y1], nf[n, NF_Y2], 1.0
@@ -484,7 +490,7 @@ def junction(m, n, dt):
     for e in range(e0, e1):
         if pf[e, PF_MDOT] < 0.0 or (pf[e, PF_V] > 0.0):
             v, ps = pf[e, PF_V], pf[e, PF_PS]
-            md = put_flux(m, e, v, ps, -pf[e, PF_MDOT] / (v * pf[e, PF_A]) * f, h0, z1, z2, T0)
+            md = put_flux(m, e, v, ps, -pf[e, PF_MDOT] / (v * pf[e, PF_A]) * f, h0, z1, z2, T0, nf[n, NF_K])
             if stored:
                 add_flow(nf, n, md, md * h0, md * z1, md * z2)
 
@@ -522,7 +528,7 @@ def share_ends(m):
                 first = first and k >= e
         own = m.valves_f[pi_[e, PI_VALVE], VF_NOW]
         pf[e, PF_SHARE] = own / tot * 0.999999 if tot > 1e-9 else (0.999999 if first else 0.0)
-        for v in range(6):
+        for v in range(7):
             m.W[W_F + v, pi_[e, PI_FACE]] = 0.0  # fluxes are summed up (W_PS follows the fluxes)
 
 
@@ -543,9 +549,7 @@ def couple(m, dt):
         neck_begin(m, k, dt)
         a, b = m.necks_i[k, K_A], m.necks_i[k, K_B]
         if ni[a, NI_KIND] == N_JUNCTION and ni[b, NI_KIND] == N_JUNCTION:
-            # both ends implicit: freeze the flow so that the two junctions see the same number
-            m.necks_f[k, KF_ALPHA] += m.necks_f[k, KF_BETA] * (nf[a, NF_PBAR] - nf[b, NF_PBAR])
-            m.necks_f[k, KF_BETA] = 0.0
+            neck_between_junctions(m, k, dt)
     for n in range(ni.shape[0]):
         if ni[n, NI_KIND] == N_JUNCTION:
             junction(m, n, dt)
@@ -581,13 +585,17 @@ def couple(m, dt):
             Z0A = 0.0
             p0 = nf[n, NF_PBAR]
             q = pi_[e, PI_RAD]
+            w = pi_[e, PI_LAT]
+            if w >= 0:  # a chamber resolved in three dimensions: the pressure right here, and how it reacts
+                p0 += m.win_f[w, GF_P] + 0.5 * dt * m.win_f[w, GF_R]
+                Z0A = 0.5 * dt * cp0 / (cp0 - R0) * nf[n, NF_P] * m.win_f[w, GF_IV] * A
             if q >= 0:
                 rad_begin(m.rad, q, dt)
                 Z0A = m.rad[q, R_Z0] * A
                 p0 += m.rad[q, R_H]
             a = 1.0
             if valve >= 0:
-                m.valves_f[valve, VF_DP] = (pb - p0) if m.valves_f[valve, VF_GAIN] > 0 else (p0 - pb)
+                m.valves_f[valve, VF_DP] = (pb - p0) if m.valves_f[valve, VF_GAIN] >= 0 else (p0 - pb)
                 q_ = pf[e, PF_SHARE]
                 a = min(m.valves_f[valve, VF_NOW] / (A * q_), 1.0) if q_ > 0.0 else 0.0
             Tb = pb / (rb * Rb)
@@ -599,11 +607,22 @@ def couple(m, dt):
         if v > 0.0:
             z1, z2, Ts = y10, y20, T0
             h0 = hout if s_ > 0.0 else enthalpy(TH, T0, z1, z2)
+            tk = 0.005 * v * v
+            if valve >= 0 and a > 1e-5:  # the jet behind a valve breaks up into turbulence
+                w_ = min(v / a, 700.0) - v
+                tk += JET_K * w_ * w_
         else:
             z1, z2, Ts = y1, y2, ps / (rs * Rb)
             h0 = enthalpy(TH, Ts, y1, y2) + 0.5 * v * v
-        mdot = put_flux(m, e, v, ps, rs, h0, z1, z2, Ts)
+            tk = m.S[TKE, i] / m.S[RHO, i]
+        mdot = put_flux(m, e, v, ps, rs, h0, z1, z2, Ts, tk)
         add_flow(nf, n, mdot, mdot * h0, mdot * z1, mdot * z2)
+        if pi_[e, PI_LAT] >= 0:
+            m.win_f[pi_[e, PI_LAT], GF_Q] += mdot
+        j = pi_[e, PI_FUEL]
+        if j >= 0 and mdot > 0.0:
+            f = inject(m, j, mdot * (1.0 - z1 - z2), mdot * z2, dt)
+            add_flow(nf, n, f, f * m.inj_f[j, JF_HV], 0.0, f)
 
     for k in range(m.necks_i.shape[0]):
         ki, kf = m.necks_i, m.necks_f
@@ -618,8 +637,9 @@ def couple(m, dt):
         u = a if x > 0.0 else b
         h0 = enthalpy(TH, nf[u, NF_T], nf[u, NF_Y1], nf[u, NF_Y2])
         z1, z2 = nf[u, NF_Y1], nf[u, NF_Y2]
-        add_flow(nf, a, -x, -x * h0, -x * z1, -x * z2)
-        add_flow(nf, b, x, x * h0, x * z1, x * z2)
+        h1 = h0 + kf[k, KF_DH]  # a machine adds or takes work on the way
+        add_flow(nf, a, -x, -x * (h0 if x > 0.0 else h1), -x * z1, -x * z2)
+        add_flow(nf, b, x, x * (h1 if x > 0.0 else h0), x * z1, x * z2)
         kf[k, KF_Q] = x * nf[u, NF_R] * nf[u, NF_T] / nf[u, NF_PBAR]
         if ki[k, K_RAD] >= 0:
             rad_end(m.rad, ki[k, K_RAD], dt, kf[k, KF_Q])
@@ -670,6 +690,28 @@ def node_state(m, n):
 
 
 @nb.njit(**FAST)
+def inflow(m, n):
+    """Air and fuel vapour streaming into a node, kg/s."""
+    nf, air, fuel = m.nodes_f, 0.0, 0.0
+    for e in range(m.nodes_i[n, NI_P0], m.nodes_i[n, NI_P0] + m.nodes_i[n, NI_NP]):
+        md = m.ports_f[e, PF_MDOT]
+        if md > 0.0:
+            i = m.ports_i[e, PI_CELL]
+            y1, y2 = m.W[W_Y1, i], m.W[W_Y2, i]
+            air += md * (1.0 - y1 - y2)
+            fuel += md * y2
+    for j in range(m.nodes_i[n, NI_K0], m.nodes_i[n, NI_K0] + m.nodes_i[n, NI_NK]):
+        k = m.nk_list[j]
+        first = m.necks_i[k, K_A] == n
+        x = -m.necks_f[k, KF_MDOT] if first else m.necks_f[k, KF_MDOT]
+        if x > 0.0:
+            o = m.necks_i[k, K_B] if first else m.necks_i[k, K_A]
+            air += x * (1.0 - nf[o, NF_Y1] - nf[o, NF_Y2])
+            fuel += x * nf[o, NF_Y2]
+    return air, fuel
+
+
+@nb.njit(**FAST)
 def volumes(m, dt):
     """Mass, energy and species balances of plain volumes and junctions."""
     ni, nf = m.nodes_i, m.nodes_f
@@ -679,9 +721,15 @@ def volumes(m, dt):
             continue
         p_old = nf[n, NF_P]
         q = nf[n, NF_HA] * (nf[n, NF_TW] - nf[n, NF_T])
+        j = ni[n, NI_FUEL]
+        if j >= 0 and kind == N_VOLUME:
+            air, fuel = inflow(m, n)
+            f = inject(m, j, air, fuel, dt)
+            add_flow(nf, n, f, f * m.inj_f[j, JF_HV], 0.0, f)
         nf[n, NF_M] = max(nf[n, NF_M] + dt * nf[n, NF_DM], 1e-3 * nf[n, NF_M])
         nf[n, NF_E] += dt * (nf[n, NF_DE] + q) - nf[n, NF_PBAR] * nf[n, NF_DV]
         nf[n, NF_V] += nf[n, NF_DV]
+        nf[n, NF_DV] = 0.0  # pistons add up their share again in the next step
         nf[n, NF_M1] = min(max(nf[n, NF_M1] + dt * nf[n, NF_DM1], 0.0), nf[n, NF_M])
         nf[n, NF_M2] = min(max(nf[n, NF_M2] + dt * nf[n, NF_DM2], 0.0), nf[n, NF_M])
         node_state(m, n)
@@ -785,6 +833,8 @@ def perforates(m, dt):
         S[SP1, b] += vb * mdot * y1
         S[SP2, a] -= va * mdot * y2
         S[SP2, b] += vb * mdot * y2
+        S[TKE, a] -= va * mdot * S[TKE, u] / ru
+        S[TKE, b] += vb * mdot * S[TKE, u] / ru
         if v > 0.0:
             S[MOM, a] -= va * mdot * um
         else:

@@ -65,7 +65,7 @@ class RenderJob(Job):
         if engine:
             rpm = self.a or self.controls.get("rpm", 3000.0)
             s.sim.set("rpm", rpm, now=True)
-            s.sim.model.crank[L.X_OMEGA] = rpm * math.pi / 30
+            s.sim.model.crank[0, L.X_OMEGA] = rpm * math.pi / 30
         self.progress(0.0, "Warming up")
         s.warm_up()
         blocks, t = [], 0.0
@@ -117,8 +117,8 @@ class SweepJob(Job):
         for k, v in self.controls.items():
             s.sim.set(k, v, now=True)
         s.sim.set("rpm", rpm, now=True)
-        s.sim.model.crank[L.X_OMEGA] = rpm * math.pi / 30
-        s.sim.model.crank[L.X_MODE] = 0
+        s.sim.model.crank[0, L.X_OMEGA] = rpm * math.pi / 30
+        s.sim.model.crank[0, L.X_MODE] = 0
         s.warm_up()
         b = s.run(max(0.2, 240 / rpm))
         e = s.engine()

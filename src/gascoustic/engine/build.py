@@ -122,7 +122,7 @@ class EngineBuilder:
         share = {"port": 0.5, "direct": 0.9, "premixed": 0.0}[fuel_in]
         f = {
             "CF_SPARK": 20.0 if spark == "auto" and model != "diesel" else 0.0,
-            "CF_CA50SET": ca50 if spark == "auto" and model != "diesel" else 0.0,
+            "CF_CA50SET": ca50 if spark == "auto" and model != "diesel" else -1e3,
             "CF_DELAY": c.get("delay", "angle", over.get("delay", 12.0)),
             "CF_DUR": c.positive("duration", "angle", over.get("duration", 60.0 if model == "diesel" else 50.0)),
             "CF_WM": c.get("shape", "number", 2.0),
@@ -130,6 +130,7 @@ class EngineBuilder:
             "CF_COV": c.get("variation", "number", 0.03, 0, 0.5),
             "CF_TURB": c.positive("turbulence", "number", 1.0),
             "CF_TRAVEL": c.positive("flame_travel", "number", 1.0),
+            "CF_KSTEP": 2.0 if spark == "auto" and c.flag("knock_control", True) else 0.0,
             "CF_HVAP": float(fl.components[2].h(300.0)) - share * fl.reaction.h_vap,
         }
         self.spark = 0.0 if spark == "auto" else c.get("spark", "angle")
@@ -139,7 +140,7 @@ class EngineBuilder:
         self.model = model
         self.fueling = fuel_in
         c.done()
-        fmode = {"premixed": 0, "port": 1, "direct": 2}[fuel_in] if model not in ("diesel", "none") else 0
+        fmode = 2 if model == "diesel" else 0 if model == "none" else {"premixed": 0, "port": 1, "direct": 2}[fuel_in]
         from ..net import layout as L
 
         return f, {"CI_COMB": getattr(L, models[model]), "CI_FUEL": fmode}
@@ -255,7 +256,8 @@ class EngineBuilder:
         e.done()
 
     def intake_end(self, d):
-        return End(d["node"], valve=d["iv"], fuel=self.fueling == "port", links=d.get("ilinks", ()))
+        port = self.fueling == "port" and self.model not in ("diesel", "none")
+        return End(d["node"], valve=d["iv"], fuel=self.net.injector(film=0.3) if port else -1, links=d.get("ilinks", ()))
 
     def exhaust_end(self, d):
         return End(d["node"], valve=d["ev"], loss=0.0, stratify=getattr(self, "strat", 0.0), links=d.get("elinks", ()))
@@ -744,7 +746,7 @@ class EngineBuilder:
 
         tab_i, tab_e = net.table(cdi * ramped(ito, itc, ri, ai)), net.table(cde * ramped(exo, exc, re_, ae))
         flank = math.sqrt(3) * R * b
-        comb = {"CF_VDISP": vh, "CF_VC": vh / (cr - 1), "CF_BORE": b, "CF_AP": math.pi * b * b / 2, "CF_PERIOD": 1080.0,
+        comb = {"CF_VDISP": vh, "CF_VC": vh / (cr - 1), "CF_BORE": b, "CF_R": ecc, "CF_AP": math.pi * b * b / 2, "CF_PERIOD": 1080.0,
                 "CF_AHEAD": 1.1 * flank, "CF_APIST": flank, "CF_COVOL": 8.6e-4, "CF_IVC": itc, "CF_EVO": exo, **fwall, **fcomb}
         y = {r: (r - 1 - (n - 1) / 2) * 0.46 for r in range(1, n + 1)}
         self.cyl = {}

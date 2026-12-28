@@ -16,10 +16,11 @@ class Record:
 
     rate: float
     t0: float
-    probes: dict  # id -> array [n, 6]: p, T, rho, u, Y1, Y2
+    probes: dict  # id -> array [n, 7]: p, T, rho, u, Y1, Y2, turbulence energy
     sources: np.ndarray  # [n_sources, n, 4]: volume flow out, exit velocity, density, temperature
-    crank: np.ndarray  # [n, 3]: angle deg, rpm, gas torque
-    snaps: tuple | None = None  # (cells [k, 4, cell], nodes [k, 4, node]) if requested
+    crank: np.ndarray  # [n, 3]: angle deg, rpm, gas torque of the main shaft
+    snaps: tuple | None = None  # (cells [k, 4, cell], nodes [k, 4, node], valves [k, valve], shafts [k, shaft])
+    mech: np.ndarray | None = None  # [5, n]: forces that shake the structure (gas, knock, valves, slap) and tones
 
     @property
     def n(self):
@@ -62,8 +63,8 @@ class Simulation:
         """(Re)place the probes listed in the network; can be called between runs."""
         rows = [self.net.locate(p) for p in self.net.probes]
         self.probe_ids = [p["id"] for p in self.net.probes]
-        pi = np.array([[a, b] for a, b, _ in rows], np.int64).reshape(-1, 2)
-        pf = np.array([[w] for _, _, w in rows], float).reshape(-1, 1)
+        pi = np.array([a for a, _ in rows], np.int64).reshape(-1, 4)
+        pf = np.array([[w] for _, w in rows], float).reshape(-1, 1)
         self.model = self.model._replace(probes_i=pi, probes_f=pf)
 
     # --- controls --------------------------------------------------------------------------------
@@ -85,22 +86,17 @@ class Simulation:
 
     @property
     def rpm(self):
-        return float(self.model.crank[L.X_OMEGA] * 30 / np.pi)
+        return float(self.model.crank[0, L.X_OMEGA] * 30 / np.pi)
 
     # --- time marching ---------------------------------------------------------------------------
     def run(self, seconds=None, frames=None, snap_every=0) -> Record:
         """Advance the simulation. snap_every > 0 also stores the whole state every so many samples."""
-        n = int(round(seconds * self.rate)) if frames is None else int(frames)
-        ns = (n + snap_every - 1) // snap_every if snap_every else 0
-        cells = np.zeros((ns, 4, self.model.S.shape[1]), np.float32)
-        nodes = np.zeros((ns, 4, self.model.nodes_f.shape[0]), np.float32)
+        n = max(int(round(seconds * self.rate)) if frames is None else int(frames), 1)
         t0 = self.time
-        probes = np.zeros((len(self.probe_ids), n, L.PROBE_CH))
-        src = np.zeros((len(self.sources), n, L.SRC_CH))
-        crank = np.zeros((n, 3))
         block = 48 if self._blown else 960  # keep reservoirs and wall temperatures up to date
         if snap_every:
             block = max(block // snap_every, 1) * snap_every
+        m, parts = self.model, []
         for a in range(0, n, block):
             b = min(a + block, n)
             for i, slot, full, p_rest in self._blown:
@@ -111,15 +107,24 @@ class Simulation:
                 on = m.ctrl[L.U_FUEL] > 0.5
                 m.nodes_f[i, L.NF_Y2] = 1.0 / (1.0 + m.amb[4] * max(m.ctrl[L.U_LAMBDA], 0.3)) if on else 0.0
                 m.nodes_f[i, L.NF_R] = self.net.fluid.R(0.0, m.nodes_f[i, L.NF_Y2])
-            k = _run(self.model, b - a, 1.0 / self.rate, self.cfl, self.net.mixing and self.scalars > 0, self.scalars,
-                     probes[:, a:b], src[:, a:b], crank[a:b], snap_every,
-                     cells[a // snap_every:] if snap_every else cells, nodes[a // snap_every:] if snap_every else nodes)
+            # every block gets arrays of its own: a view into larger ones would be a new type for Numba,
+            # and it would compile the whole solver a second time
+            q, ns = b - a, (b - a + snap_every - 1) // snap_every if snap_every else 0
+            out = (np.zeros((len(self.probe_ids), q, L.PROBE_CH)), np.zeros((len(self.sources), q, L.SRC_CH)), np.zeros((q, 3)), np.zeros((L.NM, q)))
+            snaps = (np.zeros((ns, 4, m.S.shape[1]), np.float32), np.zeros((ns, 4, m.nodes_f.shape[0]), np.float32),
+                     np.zeros((ns, m.valves_f.shape[0]), np.float32), np.zeros((ns, m.crank.shape[0]), np.float32))
+            parts.append(out + snaps)
+            k = _run(m, q, 1.0 / self.rate, self.cfl, self.net.mixing and self.scalars > 0, self.scalars, self.net.turbulence, *out, snap_every, *snaps)
             if k < 0:
                 raise SimulationError(self._diagnose())
             self.total_steps += k
             if self._walls:
                 self._update_walls((b - a) / self.rate)
-        return Record(self.rate, t0, dict(zip(self.probe_ids, probes)), src, crank, (cells, nodes) if snap_every else None)
+        if len(parts) == 1:
+            joined = parts[0]
+        else:
+            joined = [np.concatenate(x, axis) for x, axis in zip(zip(*parts), (1, 1, 0, 1, 0, 0, 0, 0))]
+        return Record(self.rate, t0, dict(zip(self.probe_ids, joined[0])), joined[1], joined[2], tuple(joined[4:]) if snap_every else None, joined[3])
 
     def _diagnose(self):
         S = self.model.S

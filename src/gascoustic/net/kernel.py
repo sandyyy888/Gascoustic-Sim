@@ -1,16 +1,20 @@
 """Compiled kernels, part 4: one complete time step, and the frame loop called from Python."""
-from math import ceil, pi
+from math import ceil, pi, sin
 
 import numba as nb
 import numpy as np
 
 from . import flow
-from .cylinder import DEG, chambers, crankshaft, heat_coefficient, knock_integral
+from .cylinder import DEG, chambers, heat_coefficient, knock_integral
 from .._jit import FAST, STRICT
+from .lattice import lattice
 from .layout import *  # noqa: F401,F403
-from .nodes import couple, flow_noise, jets, openings, perforates, volumes
+from .nodes import couple, flow_noise, jets, perforates, volumes
+from .openings import openings
+from .shafts import shafts
 
 COEFF_EVERY = 48  # frames between updates of the slowly varying wall coefficients
+PIPE_NOISE = 1.0  # share of the turbulence energy that acts on the whole cross-section at once
 
 
 @nb.njit(**FAST)
@@ -55,7 +59,7 @@ def ghosts(m):
 
 
 @nb.njit(**FAST)
-def advance(m, dt, mixing, nsc):
+def advance(m, dt, mixing, nsc, turbulent):
     """One time step of the whole network.
 
     Returns the fastest wave rate found by the Riemann solvers. If dt turns out to violate the
@@ -80,9 +84,14 @@ def advance(m, dt, mixing, nsc):
         return rate
     if mixing:
         flow.k_mixing(n, S, W, G, TH)
+    if turbulent:
+        flow.k_turbulent_flux(n, S, W)
+        if m.amb[3] > 0.0:
+            flow.k_stress(n, dt, S, W, G, m.rnd, m.amb[3] * PIPE_NOISE)
 
-    da = m.crank[X_OMEGA] * dt / DEG
     for c in range(m.cyl_i.shape[0]):
+        r = m.cyl_i[c, CI_ROT]
+        da = m.crank[r, X_OMEGA] * dt / DEG * abs(m.cyl_f[c, CF_RATIO]) if r >= 0 else 0.0
         m.cyl_f[c, CF_ANG] = m.cyl_f[c, CF_THPREV] + 0.5 * da
     openings(m, dt)
     couple(m, dt)
@@ -90,6 +99,9 @@ def advance(m, dt, mixing, nsc):
     flow.k_update(n, dt, S, W, G)
     for k in range(nsc):
         flow.k_update_scalar(n, dt, S[SP1 + k], W[W_F + 3 + k], G)
+    if turbulent:
+        flow.k_update_scalar(n, dt, S[TKE], W[W_F + 5], G)
+        flow.k_turbulent_source(n, dt, S, G)
     flow.k_friction_heat(n, dt, S, W, G, TH)
     a, g, h = m.modes[0], m.modes[1], m.modes[2]
     nm = m.modes.shape[1]
@@ -99,15 +111,12 @@ def advance(m, dt, mixing, nsc):
                         a[j], h[j], a[j + 1], h[j + 1])
     if m.perf_i.shape[0] > 0:
         perforates(m, dt)
-    torque = 0.0
     if m.cyl_i.shape[0] > 0:
-        torque = chambers(m, dt, da)
+        chambers(m, dt)
     volumes(m, dt)
-    if m.cyl_i.shape[0] > 0:
-        crankshaft(m, dt, torque)
-        a = m.crank[X_ANGLE] + da
-        m.crank[X_REVS] += da / 360.0
-        m.crank[X_ANGLE] = a - 2160.0 if a >= 2160.0 else a
+    if m.cham_i.shape[0] > 0:
+        lattice(m, dt)
+    shafts(m, dt)
     return rate
 
 
@@ -123,7 +132,7 @@ def floors(m):
             continue
         if S[RHO, i] < 1e-5:
             f = 1e-5 / max(S[RHO, i], 1e-12)
-            for v in range(5):
+            for v in (RHO, MOM, ENE, SP1, SP2, TKE):
                 S[v, i] *= f
             bad += 1
         if S[TEM, i] <= 60.5:  # reset the energy to match the floor temperature
@@ -135,6 +144,7 @@ def floors(m):
             bad += 1
         S[SP1, i] = min(max(S[SP1, i], 0.0), S[RHO, i])
         S[SP2, i] = min(max(S[SP2, i], 0.0), S[RHO, i])
+        S[TKE, i] = min(max(S[TKE, i], 0.0), S[RHO, i] * 1e5)
         mach = max(mach, abs(W[W_U, i]) / W[W_C, i])
         tmax = max(tmax, S[TEM, i])
     m.diag[D_FLOOR] += bad
@@ -143,12 +153,34 @@ def floors(m):
 
 
 @nb.njit(**FAST)
+def tap(m, array, row, col):
+    """One number out of the machinery, for sensors and signal probes."""
+    if array == A_NODE:
+        return m.nodes_f[row, col]
+    if array == A_VALVE:
+        return m.valves_f[row, col]
+    if array == A_NECK:
+        return m.necks_f[row, col]
+    if array == A_CYL:
+        return m.cyl_f[row, col]
+    if array == A_ROT:
+        return m.crank[row, col]
+    if array == A_TURBO:
+        return m.turbo_f[row, col]
+    if array == A_PORT:
+        return m.ports_f[row, col]
+    return m.loads_f[row, col]
+
+
+@nb.njit(**FAST)
 def record(m, f, probe_out):
     """Sample every probe (linear interpolation between cell centres)."""
     S, nf = m.S, m.nodes_f
     for k in range(m.probes_i.shape[0]):
         i = m.probes_i[k, 1]
-        if m.probes_i[k, 0] == P_PIPE:
+        if m.probes_i[k, 0] == P_TAP:
+            probe_out[k, f, 0] = tap(m, m.probes_i[k, 2], i, m.probes_i[k, 3])
+        elif m.probes_i[k, 0] == P_PIPE:
             w = m.probes_f[k, 0]
             j = i + 1
             r0, r1 = 1.0 / S[RHO, i], 1.0 / S[RHO, j]
@@ -165,6 +197,7 @@ def record(m, f, probe_out):
             probe_out[k, f, 3] = (1.0 - w) * S[MOM, i] * r0 + w * S[MOM, j] * r1
             probe_out[k, f, 4] = (1.0 - w) * S[SP1, i] * r0 + w * S[SP1, j] * r1
             probe_out[k, f, 5] = (1.0 - w) * S[SP2, i] * r0 + w * S[SP2, j] * r1
+            probe_out[k, f, 6] = (1.0 - w) * S[TKE, i] * r0 + w * S[TKE, j] * r1
         else:
             probe_out[k, f, 0] = nf[i, NF_P]
             probe_out[k, f, 1] = nf[i, NF_T]
@@ -173,11 +206,34 @@ def record(m, f, probe_out):
             probe_out[k, f, 3] = 0.0
             probe_out[k, f, 4] = nf[i, NF_Y1]
             probe_out[k, f, 5] = nf[i, NF_Y2]
+            probe_out[k, f, 6] = nf[i, NF_K]
+
+
+@nb.njit(**FAST)
+def excitation(m, f, fdt, out):
+    """What shakes the engine's structure in this frame: forces and impacts, all in newton."""
+    cf, vf = m.cyl_f, m.valves_f
+    a = b = c = d = 0.0
+    for k in range(cf.shape[0]):
+        a += (m.nodes_f[m.cyl_i[k, CI_NODE], NF_P] - m.amb[0]) * cf[k, CF_AP]
+        b += cf[k, CF_POSC] * cf[k, CF_AP]
+        d += cf[k, CF_SLAP]
+        cf[k, CF_SLAP] = 0.0
+    for k in range(vf.shape[0]):
+        c += vf[k, VF_HIT]
+        vf[k, VF_HIT] = 0.0
+    out[M_GAS, f], out[M_KNOCK, f], out[M_VALVE, f], out[M_SLAP, f] = a, b, c / fdt, d / fdt
+    tone = 0.0  # wheels and lobes sing at their passing frequency (sound pressure at 1 m)
+    for t in range(m.turbo_f.shape[0]):
+        tf = m.turbo_f
+        if tf[t, TF_WHINE] > 0.0:
+            tone += tf[t, TF_WHINE] * sin(2.0 * pi * tf[t, TF_PHASE] * tf[t, TF_BLADES])
+    out[M_TONE, f] = tone
 
 
 @nb.njit(**FAST)
 def snapshot(m, cells, nodes):
-    """Store p, T, u, y1 of every cell and p, T, y1, V of every node (for the slow-motion view)."""
+    """Store p, T, u, y1 of every cell and p, T, y1, V of every node (for the view of the machine)."""
     S, nf = m.S, m.nodes_f
     for i in range(S.shape[1]):
         ri = 1.0 / S[RHO, i]
@@ -199,7 +255,9 @@ def healthy(m):
         s += abs(e[i])
     for i in range(m.nodes_f.shape[0]):
         s += abs(m.nodes_f[i, NF_P]) + abs(m.nodes_f[i, NF_T])
-    return s + abs(m.crank[X_OMEGA]) < 1e300
+    for r in range(m.crank.shape[0]):
+        s += abs(m.crank[r, X_OMEGA])
+    return s < 1e300
 
 
 @nb.njit(**FAST)
@@ -208,7 +266,8 @@ def seed_random(seed):
 
 
 @nb.njit(**FAST)
-def run(m, nframes, fdt, cfl, mixing, nsc, probe_out, src_out, crank_out, snap_every, snap_cells, snap_nodes):
+def run(m, nframes, fdt, cfl, mixing, nsc, turbulent, probe_out, src_out, crank_out, mech_out, snap_every, snap_cells,
+        snap_nodes, snap_valves, snap_shafts):
     """Advance by nframes output samples of length fdt, sub-stepping as stability demands."""
     S, G = m.S, m.G
     n = S.shape[1]
@@ -234,7 +293,7 @@ def run(m, nframes, fdt, cfl, mixing, nsc, probe_out, src_out, crank_out, snap_e
         nsub = 0
         while left > 1e-9 * fdt and nsub < 2000:
             dt = left / max(1.0, ceil(left * rate / cfl - 1e-9))
-            rate = advance(m, dt, mixing, nsc)
+            rate = advance(m, dt, mixing, nsc, turbulent)
             if dt * rate > 1.0:  # rejected
                 rate *= 1.1
                 continue
@@ -268,14 +327,20 @@ def run(m, nframes, fdt, cfl, mixing, nsc, probe_out, src_out, crank_out, snap_e
             flow.k_react(m.react, 4.0 * fdt, S, m.amb[4], m.amb[6], m.amb[7])
         if m.cyl_i.shape[0] > 0:
             knock_integral(m, fdt)
-            crank_out[f, 0] = m.crank[X_ANGLE]
-            crank_out[f, 1] = m.crank[X_OMEGA] * 30.0 / pi
-            crank_out[f, 2] = m.crank[X_TGAS]
+        crank_out[f, 0] = m.crank[0, X_ANGLE]
+        crank_out[f, 1] = m.crank[0, X_OMEGA] * 30.0 / pi
+        crank_out[f, 2] = m.crank[0, X_TSHOW]
+        excitation(m, f, fdt, mech_out)
         if frame % 8 == 0:
             floors(m)
         record(m, f, probe_out)
         if snap_every > 0 and f % snap_every == 0 and f // snap_every < snap_cells.shape[0]:
-            snapshot(m, snap_cells[f // snap_every], snap_nodes[f // snap_every])
+            q = f // snap_every
+            snapshot(m, snap_cells[q], snap_nodes[q])
+            for k in range(m.valves_f.shape[0]):
+                snap_valves[q, k] = m.valves_f[k, VF_NOW]
+            for k in range(m.crank.shape[0]):
+                snap_shafts[q, k] = m.crank[k, X_ANGLE]
         m.diag[D_TIME] += fdt
         m.diag[D_FRAME] += 1.0
     m.diag[D_NSUB] = steps / max(nframes, 1)

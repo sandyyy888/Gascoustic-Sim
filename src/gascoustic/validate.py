@@ -332,7 +332,7 @@ def _engine_at(preset, rpm, rate, controls=()):
 
     s = Session(load(preset), rate)
     s.sim.set("rpm", rpm, now=True)
-    s.sim.model.crank[LA.X_OMEGA] = rpm * math.pi / 30
+    s.sim.model.crank[0, LA.X_OMEGA] = rpm * math.pi / 30
     for k, v in controls:
         s.sim.set(k, v, now=True)
     s.warm_up()

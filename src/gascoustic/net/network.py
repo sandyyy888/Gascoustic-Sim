@@ -47,7 +47,8 @@ class End:
     valve: int = -1
     loss: float = 0.5  # entry loss coefficient for flow from a volume into the pipe
     dir: tuple | None = None  # unit vector from the node into the pipe (junction momentum)
-    fuel: bool = False  # port injection happens here
+    fuel: int = -1  # injector that feeds the gas entering the node here
+    window: tuple | None = None  # (chamber, cells) this end looks into, for chambers resolved in 3D
     radiation: str | None = None
     stratify: float = 0.0  # two-stroke scavenging: 0 perfect mixing, 1 perfect displacement
     links: tuple = ()  # further (node, valve) pairs facing the same pipe end (rotary ports)
@@ -100,9 +101,17 @@ class Network:
         self.perforations: list[dict] = []
         self.probes: list[dict] = []
         self.controls: dict[str, dict] = {}
-        self.crank: dict | None = None
+        self.crank: dict | None = None  # settings of the main shaft (X_... columns) and of live inputs (U_...)
+        self.shafts: list[dict] = []  # further shafts, X_... columns
+        self.machines: list[dict] = []  # turbines, compressors, blowers
+        self.maps: list[np.ndarray] = []
+        self.loads: list[dict] = []
+        self.clutches: list[dict] = []
+        self.injectors: list[dict] = []
+        self.chambers: list[dict] = []  # volumes whose sound field is resolved in 3D
         self.octane = 95.0
-        self.flow_noise = 0.0  # scale of turbulence noise at valves (1 = physical estimate)
+        self.flow_noise = 0.0  # scale of turbulence noise at valves and in pipes (1 = physical estimate)
+        self.turbulence = True  # carry turbulence energy along the pipes
         self.notes: list[str] = []
         self.meta: dict[str, Any] = {}
         self.node("ambient", "atmosphere")
@@ -133,16 +142,54 @@ class Network:
         if name not in self.controls:
             slot = L.U_USER + len(self.controls)
             if slot >= L.NU:
-                raise ValueError("too many user controls (max 32)")
+                raise ValueError(f"too many live controls (at most {L.NU - L.U_USER})")
             nice = re.sub(r"(?<=[a-z])(?=\d)", " ", name.replace("_", " "))
             self.controls[name] = {"slot": slot, "value": value, "lo": lo, "hi": hi,
                                    "label": label or nice[:1].upper() + nice[1:], "unit": unit, "scale": scale}
         return self.controls[name]["slot"]
 
     def valve(self, kind="const", area=0.0, **kw):
-        kinds = {"const": L.V_CONST, "table": L.V_TABLE, "control": L.V_CONTROL, "reed": L.V_REED}
+        """An opening that changes. Further settings go by name, or by column (VI_..., VF_...)."""
+        kinds = {"const": L.V_CONST, "table": L.V_TABLE, "control": L.V_CONTROL, "reed": L.V_REED, "cam": L.V_CAM, "relief": L.V_RELIEF}
         self.valves.append({"kind": kinds[kind], "area": area, **kw})
         return len(self.valves) - 1
+
+    # --- rotation, machines, fuel -----------------------------------------------------------------
+    def shaft(self, **columns):
+        """A further shaft (besides the main one, row 0). Returns its row."""
+        self.shafts.append(columns)
+        return len(self.shafts)
+
+    def machine(self, kind, a, b, area, length, shaft=-1, ratio=1.0, map=-1, control=-1, id=None, **columns):
+        """Compressor, turbine or blower between nodes a and b, on a shaft. Returns its row."""
+        row = len(self.machines)
+        self.machines.append({"kind": kind, "neck": len(self.necks), "shaft": shaft, "map": map, "control": control,
+                              "f": {"TF_RATIO": ratio, "TF_MECH": 1.0, "TF_TREF": 298.15, "TF_PREF": 1.0e5, "TF_PINT": 1.0, **columns}})
+        self.neck(id or f"machine{row}", a, b, area, length=length, cd=0.9, kind=kind, machine=row, end_correction=0.0)
+        return row
+
+    def map(self, ratio, eta, choke):
+        """Register a compressor map: tables over speed (rows) and flow, choking flow of each speed line."""
+        m = np.zeros((3, L.MAP_NS, L.MAP_NM))
+        m[0], m[1], m[2] = ratio, eta, np.asarray(choke, float)[:, None]
+        self.maps.append(m)
+        return len(self.maps) - 1
+
+    def load(self, kind, shaft, ratio=1.0, control=-1, control2=-1, **columns):
+        kinds = {"power": L.L_POWER, "motor": L.L_MOTOR, "road": L.L_ROAD}
+        self.loads.append({"i": (kinds[kind], shaft, control, control2), "f": {"LF_RATIO": ratio, "LF_REF": 1.0, "LF_WHEEL": 1.0, **columns}})
+        return len(self.loads) - 1
+
+    def clutch(self, a, b, torque, ratio=1.0, control=-1, ratio_control=-1, efficiency=1.0):
+        self.clutches.append({"i": (a, b, control, ratio_control), "f": (torque, ratio, 0.0, 0.0, efficiency)})
+        return len(self.clutches) - 1
+
+    def injector(self, lam=0.0, film=0.0, tau=0.25, control=-1, rich=0.0, flow_ref=0.0):
+        """Meters fuel to the air passing an End(fuel=...) or a node(fuel=...). lam 0: live control."""
+        fl = self.fluid
+        hv = float(fl.components[2].h(300.0)) - 0.5 * (fl.reaction.h_vap if fl.reaction else 0.0)
+        self.injectors.append({"i": (control,), "f": (lam, film, tau, 0.0, rich, hv, flow_ref, 0.0)})
+        return len(self.injectors) - 1
 
     def pipe(self, id, a, b, length, diameter=None, profile=None, area=None, **kw):
         if any(p.id == id for p in self.pipes):
@@ -191,11 +238,12 @@ class Network:
                                       porosity=porosity, d=hole_diameter, t=thickness, cd=cd,
                                       res=resistance, graze=grazing))
 
-    def probe(self, id, pipe=None, x=0.0, node=None, kind="pressure", label=None):
+    def probe(self, id, pipe=None, x=0.0, node=None, kind="pressure", label=None, **kw):
+        """A signal to record: a place on a pipe, a node, or tap=(array, row, column) for anything else."""
         if any(p["id"] == id for p in self.probes):
             raise ValueError(f"probe '{id}' is defined twice")
         self.probes.append({"id": id, "pipe": pipe, "x": float(x), "node": node, "kind": kind,
-                            "label": label or id})
+                            "label": label or id, **kw})
 
     def get_pipe(self, id) -> Pipe:
         for p in self.pipes:
@@ -210,18 +258,21 @@ class Network:
         return Simulation(self, float(sim_rate), cfl, seed)
 
     def locate(self, probe):
-        """(type, index, weight) of a probe."""
+        """(type, index, array, column) and interpolation weight of a probe."""
+        if probe.get("tap") is not None:
+            array, row, col = probe["tap"]
+            return (L.P_TAP, row, array, col), 0.0
         if probe["node"] is not None:
             names = list(self.nodes)
             if probe["node"] not in names:
                 raise ValueError(f"probe '{probe['id']}': no node named '{probe['node']}'")
-            return L.P_NODE, names.index(probe["node"]), 0.0
+            return (L.P_NODE, names.index(probe["node"]), 0, 0), 0.0
         p = self.get_pipe(probe["pipe"])
         x = min(max(probe["x"], 0.0), p.length)
         s = x / p.h - 0.5
         i = min(max(int(math.floor(s)), 0), max(p.n - 2, 0))
         w = min(max(s - i, 0.0), 1.0) if p.n > 1 else 0.0
-        return L.P_PIPE, p.start + i, w
+        return (L.P_PIPE, p.start + i, 0, 0), w
 
     def compile(self, sim_rate, cfl):
         fluid = self.fluid
@@ -276,7 +327,7 @@ class Network:
         pipe_i = np.zeros((len(self.pipes), 2), np.int64)
         react = []
         pos = 0
-        G[L.G_IDX], G[L.G_DH], G[L.G_RGH], G[L.G_SHAPE] = 1.0, 0.05, 1e-3, 1.0
+        G[L.G_IDX], G[L.G_DH], G[L.G_RGH], G[L.G_SHAPE], G[L.G_KD] = 1.0, 0.05, 1e-3, 1.0, 47.0
 
         def fill(sl, p, T, u, Y1, Y2):
             R, e = fluid.R(Y1, Y2), fluid.e(T, Y1, Y2)
@@ -284,6 +335,7 @@ class Network:
             S[L.RHO, sl], S[L.MOM, sl] = rho, rho * u
             S[L.ENE, sl] = rho * (e + 0.5 * u * u)
             S[L.SP1, sl], S[L.SP2, sl], S[L.TEM, sl] = rho * Y1, rho * Y2, T
+            S[L.TKE, sl] = rho * 1e-3
 
         fill(slice(0, N), self.p, self.T, 0.0, 0.0, 0.0)
         for k, p in enumerate(self.pipes):
@@ -353,6 +405,21 @@ class Network:
             sources.append({"label": label, "area": area, "rho": r0, "c": c0, "node": node, "kind": kind})
             return len(rad) - 1, len(sources) - 1
 
+        # chambers resolved in 3D: cells and faces one after the other, and the windows pipes look through
+        lat_i, lat_f, lat_c, cham_i, cham_f, lat_first = [], [], [], [], [], []
+        win_i, win_f, win_l = [], [], []
+        for h in self.chambers:
+            c0, f0 = len(lat_c), len(lat_i)
+            lat_first.append(c0)
+            lat_c += [(0.0, iv, 0.0, 0.0) for iv in h["iv"]]
+            lat_i += [(c0 + a, c0 + b) for a, b in h["faces"]]
+            lat_f += [(al, 0.0, res, kq) for al, res, kq in h["props"]]
+            total = np.zeros(len(h["iv"]))
+            for (a, b), (al, _, _) in zip(h["faces"], h["props"]):
+                total[a] += al
+                total[b] += al
+            cham_i.append((idx[h["node"]], c0, len(lat_c), f0, len(lat_i)))
+            cham_f.append(math.sqrt(0.5 * float(np.max(total * np.asarray(h["iv"])))))
         pi_, pf = np.zeros((len(ports), L.NPI), np.int64), np.zeros((len(ports), L.NPF))
         port_index = {}
         for j, (p, e, cell, fc, sgn, k, x, node, valve, g) in enumerate(ports):
@@ -362,9 +429,17 @@ class Network:
             q = s = -1
             if nd["kind"] == L.N_ATMOSPHERE and (e.radiation or "unflanged") != "none":
                 q, s = radiation(e.radiation or "unflanged", area, node, p.id)
-            pi_[j] = cell, fc, sgn, idx[node], valve, q, s, k, g
+            window = -1
+            if e.window is not None:
+                h, covered = e.window
+                window = len(win_i)
+                first = lat_first[h]
+                win_i.append((idx[node], len(win_l), len(covered)))
+                win_f.append((0.0, 0.0, 1.0 / sum(1.0 / self.chambers[h]["iv"][q_] for q_ in covered), 0.0))
+                win_l.extend(first + q_ for q_ in covered)
+            pi_[j] = cell, fc, sgn, idx[node], valve, q, s, k, g, e.fuel, window
             pf[j, L.PF_SHARE] = 1.0
-            pf[j, L.PF_A], pf[j, L.PF_KIN], pf[j, L.PF_FUEL], pf[j, L.PF_STRAT] = area, e.loss, float(e.fuel), e.stratify
+            pf[j, L.PF_A], pf[j, L.PF_KIN], pf[j, L.PF_STRAT] = area, e.loss, e.stratify
             pf[j, L.PF_NX:L.PF_NZ + 1] = e.dir
             port_index.setdefault((p.id, "a" if sgn > 0 else "b"), j)
 
@@ -372,11 +447,11 @@ class Network:
         for i, n in enumerate(names):
             d = self.nodes[n]
             mine = [j for j in range(len(ports)) if pi_[j, L.PI_NODE] == i]
-            ni[i, L.NI_KIND], ni[i, L.NI_CYL] = d["kind"], -1
+            ni[i, L.NI_KIND], ni[i, L.NI_CYL], ni[i, L.NI_FUEL] = d["kind"], -1, d.get("fuel", -1)
             ni[i, L.NI_P0], ni[i, L.NI_NP] = (mine[0] if mine else 0), len(mine)
             V = d["V"]
             if d["kind"] == L.N_JUNCTION:
-                if not mine:
+                if not mine and not V > 0:
                     raise ValueError(f"junction '{n}' has no pipes")
                 # contents are stored explicitly, so a given volume must hold at least one step's flow
                 V = max(V, 0.5 * sum(pf[j, L.PF_A] / G[L.G_IDX, pi_[j, L.PI_CELL]] for j in mine)) if V > 0 else 0.0
@@ -400,22 +475,36 @@ class Network:
             if v["kind"] == L.V_CONTROL and tab < 0:
                 linear = self.table([0, 1]) if linear is None else linear
                 tab = linear
-            vi[k] = v["kind"], v.get("cyl", 0), tab, v.get("control", -1), 0
+            vi[k, [L.VI_KIND, L.VI_CYL, L.VI_TAB, L.VI_CTRL]] = v["kind"], v.get("cyl", -1), tab, v.get("control", -1)
+            vi[k, [L.VI_ROT, L.VI_TAB2, L.VI_CTRL2, L.VI_REF]] = v.get("shaft", 0), v.get("table2", -1), v.get("control2", -1), -1
             vf[k, L.VF_AREA], vf[k, L.VF_PHASE], vf[k, L.VF_MIN] = v["area"], v.get("phase", 0.0), v.get("min", 0.0)
             vf[k, L.VF_OMEGA] = 2 * math.pi * v.get("frequency", 1.0)
             vf[k, L.VF_DAMP], vf[k, L.VF_GAIN] = v.get("damping", 0.1), v.get("gain", 0.0)
             vf[k, L.VF_XMAX], vf[k, L.VF_WIDTH] = v.get("xmax", 1.0), v.get("width", 0.0)
             vf[k, L.VF_REST] = vf[k, L.VF_X] = v.get("rest", 0.0)
-            vf[k, L.VF_NOW] = v["area"]
+            vf[k, L.VF_NOW] = v["area"] if v["kind"] in (L.V_CONST, L.V_TABLE) else 0.0
+            vf[k, [L.VF_RATIO, L.VF_LMAX, L.VF_SCALE2, L.VF_P1, L.VF_CD2]] = 1.0, 1.0, 1.0, 1.0, 1.0
+            for key, val in v.items():
+                if key.startswith("VI_"):
+                    vi[k, getattr(L, key)] = val
+                elif key.startswith("VF_"):
+                    vf[k, getattr(L, key)] = val
+            if "watch" in v:  # relief valve: the node or pipe cell whose pressure it feels
+                w = v["watch"]
+                if isinstance(w, str):
+                    vi[k, L.VI_REF] = idx[w]
+                else:
+                    q_ = self.get_pipe(w[0])
+                    vi[k, L.VI_REF] = -2 - (q_.start + min(max(int(w[1] / q_.h), 0), q_.n - 1))
         tabs = np.array(self.tables) if self.tables else np.zeros((1, NTAB))
 
         ki, kf = np.zeros((len(self.necks), L.NKI), np.int64), np.zeros((len(self.necks), L.NKF))
-        kinds = {"plain": L.NK_PLAIN, "jet": L.NK_JET}
+        kinds = {"plain": L.NK_PLAIN, "jet": L.NK_JET, "compressor": L.NK_COMPRESSOR, "turbine": L.NK_TURBINE, "blower": L.NK_BLOWER, "speaker": L.NK_SPEAKER}
         for k, d in enumerate(self.necks):
             q = s = -1
             if d["radiation"]:
                 q, s = radiation(d["radiation"], d["area"], d["b"], d["id"])
-            ki[k] = idx[d["a"]], idx[d["b"]], d["valve"], q, s, kinds[d["kind"]], d.get("control", -1)
+            ki[k] = idx[d["a"]], idx[d["b"]], d["valve"], q, s, kinds[d["kind"]], d.get("control", -1), d.get("machine", -1)
             r = math.sqrt(d["area"] / math.pi)
             kf[k, L.KF_AREA] = d["area"]
             kf[k, L.KF_LEN] = max(d["length"] + d.get("end_correction", 0.6) * r, 1e-4)
@@ -426,6 +515,8 @@ class Network:
                 kf[k, L.KF_P1:L.KF_P6 + 1] = (d["window"], d["channel"], d.get("offset", 0.0),
                                               d.get("convection", 0.4), d.get("full_pressure", 1.0),
                                               d.get("turbulence", 0.02))
+            elif d["kind"] == "speaker":
+                kf[k, L.KF_P1:L.KF_P5 + 1] = d["sound"], d["f0"], d["f1"], d["period"], d["level"]
         lists = [[k for k in range(len(self.necks)) if i in (ki[k, L.K_A], ki[k, L.K_B])] for i in range(len(names))]
         flat = []
         for i, lst in enumerate(lists):
@@ -450,25 +541,35 @@ class Network:
 
         # 6. cylinders and crank
         ci, cf = np.zeros((len(self.cylinders), L.NCI), np.int64), np.zeros((len(self.cylinders), L.NCF))
-        crank = np.zeros(L.NX)
-        crank[L.X_INERTIA], crank[L.X_NREV], crank[L.X_STROKE] = 1.0, 2.0, 0.1
+        crank = np.zeros((1 + len(self.shafts), L.NX))
+        crank[:, L.X_INERTIA], crank[:, L.X_NREV], crank[:, L.X_STROKE], crank[1:, L.X_MODE] = 1.0, 2.0, 0.1, L.MODE_FREE
+        for r, d in enumerate(self.shafts, 1):
+            for key, val in d.items():
+                crank[r, getattr(L, key)] = val
         ctrl = np.zeros(L.NU)
         ctrl[L.U_LAMBDA], ctrl[L.U_IGN], ctrl[L.U_FUEL] = 1.0, 1.0, 1.0
         for c, d in enumerate(self.cylinders):
             i = idx[d["node"]]
             ni[i, L.NI_CYL] = c
+            ci[c, [L.CI_ROT, L.CI_ROT2, L.CI_PLUGS]] = 0, -1, 1
+            cf[c, [L.CF_RATIO, L.CF_RATIO2, L.CF_OCT, L.CF_SOI, L.CF_DOI, L.CF_TSHARE, L.CF_CA50SET, L.CF_KT]] = 1.0, 1.0, self.octane, 420.0, 40.0, 0.35, -1e3, 1.0
             for key, val in d["i"].items():
                 ci[c, getattr(L, key)] = val
             for key, val in d["f"].items():
                 cf[c, getattr(L, key)] = val
             ci[c, L.CI_NODE] = i
             ci[c, L.CI_CASE] = idx[d["case"]] if d.get("case") else -1
+            bore = cf[c, L.CF_BORE]
+            if bore > 0:  # first cross mode of the bore rings when it knocks; reciprocating mass by size
+                cf[c, L.CF_KNOCKC] = cf[c, L.CF_KNOCKC] or 1.84 * 950.0 / (math.pi * bore)
+                cf[c, L.CF_MREC] = cf[c, L.CF_MREC] or 0.55 * (bore / 0.086) ** 2.7
             a = (-cf[c, L.CF_PHASE]) % cf[c, L.CF_PERIOD]
             cf[c, L.CF_THPREV] = cf[c, L.CF_ANG] = a
         if self.crank:
+            crank[0, L.X_ENGINE] = float(len(self.cylinders) > 0)
             for key, val in self.crank.items():
                 if key.startswith("X_"):
-                    crank[getattr(L, key)] = val
+                    crank[0, getattr(L, key)] = val
                 elif key.startswith("U_"):
                     ctrl[getattr(L, key)] = val
         for d in self.controls.values():
@@ -488,7 +589,8 @@ class Network:
                     nf[k, L.NF_V] = Vk
 
         r = fluid.reaction
-        amb = np.zeros(9)
+        amb = np.zeros(10)
+        amb[9] = r.lhv if r else 0.0
         amb[8] = float(groups)
         amb[0], amb[1] = self.p, self.T
         amb[2] = self.p / (float(fluid.R()) * self.T)
@@ -513,14 +615,31 @@ class Network:
         def arr(x, w, dt):
             return np.array(x, dt).reshape(-1, w)
 
+        ti, tf = np.zeros((len(self.machines), L.NTI), np.int64), np.zeros((len(self.machines), L.NTF))
+        for t, d in enumerate(self.machines):
+            ti[t] = kinds[d["kind"]], d["neck"], d["shaft"], d["control"], d["map"]
+            for key, val in d["f"].items():
+                tf[t, getattr(L, key)] = val
+        li, lf = np.zeros((len(self.loads), L.NLI), np.int64), np.zeros((len(self.loads), L.NLF))
+        for k, d in enumerate(self.loads):
+            li[k] = d["i"]
+            for key, val in d["f"].items():
+                lf[k, getattr(L, key)] = val
+
         model = L.Model(
             S=S, Z=Z, W=W, G=G, TH=fluid.table.copy(), DIS=dis, modes=modes.copy(), pipe_i=pipe_i,
             ports_i=pi_, ports_f=pf, nodes_i=ni, nodes_f=nf, nk_list=np.array(flat, np.int64),
             valves_i=vi, valves_f=vf, tabs=tabs, rad=arr(rad, L.NRAD, float), necks_i=ki, necks_f=kf,
             cyl_i=ci, cyl_f=cf, crank=crank, ctrl=ctrl, ctrl_f=ctrl.copy(), perf_i=arr(hi, 2, np.int64),
-            perf_f=arr(hf, L.NHF, float), probes_i=np.zeros((0, 2), np.int64), probes_f=np.zeros((0, 1)),
+            perf_f=arr(hf, L.NHF, float), probes_i=np.zeros((0, 4), np.int64), probes_f=np.zeros((0, 1)),
             react=np.array(react, np.int64), diag=np.zeros(L.ND), amb=amb,
-            hist=np.zeros((max(len(self.necks), 1), 4096)))
+            hist=np.zeros((max(len(self.necks), 1), 4096)), turbo_i=ti, turbo_f=tf,
+            maps=np.array(self.maps) if self.maps else np.zeros((1, 3, L.MAP_NS, L.MAP_NM)), loads_i=li, loads_f=lf,
+            links_i=arr([d["i"] for d in self.clutches], L.NQI, np.int64), links_f=arr([d["f"] for d in self.clutches], L.NQF, float),
+            inj_i=arr([d["i"] for d in self.injectors], L.NJI, np.int64), inj_f=arr([d["f"] for d in self.injectors], L.NJF, float),
+            lat_i=arr(lat_i, 2, np.int64), lat_f=arr(lat_f, L.NAF, float), lat_c=arr(lat_c, L.NCL, float), win_i=arr(win_i, 3, np.int64),
+            win_f=arr(win_f, 4, float), win_l=np.array(win_l, np.int64), cham_i=arr(cham_i, 5, np.int64), cham_f=np.array(cham_f, float),
+            rnd=np.random.default_rng(1).integers(0, 2**32, N, np.int64))
         return model, sources, port_index
 
 

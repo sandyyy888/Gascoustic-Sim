@@ -29,7 +29,7 @@ def test_same_seed_same_sound():
 def test_idle_and_rev():
     s = Session(load("i4_2.0"), 16000)
     m = s.sim.model
-    m.crank[L.X_MODE], m.crank[L.X_OMEGA] = 1, 0.0
+    m.crank[0, L.X_MODE], m.crank[0, L.X_OMEGA] = 1, 0.0
     s.sim.set("throttle", 0.0, now=True)
     s.sim.set("starter", 1.0, now=True)
     s.run(5.0)
