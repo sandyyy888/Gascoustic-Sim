@@ -87,7 +87,7 @@ def chamber(session, name) -> dict:
     keys = {"vdisp": "CF_VDISP", "vc": "CF_VC", "bore": "CF_BORE", "phase": "CF_PHASE", "period": "CF_PERIOD", "closes": "CF_IVC", "opens": "CF_EVO",
             "imep": "CF_IMEP", "pmax": "CF_PMAX", "tmax": "CF_TMAX", "air": "CF_MAIR", "ve": "CF_VE", "fuel": "CF_FUELCYC", "heat": "CF_QW",
             "ca50": "CF_CA50OUT", "knock": "CF_KNOCKOUT", "residual": "CF_RES", "covolume": "CF_COVOL", "area": "CF_AP", "head": "CF_THEAD",
-            "piston": "CF_TPIST", "liner": "CF_TLINER", "head_area": "CF_AHEAD", "piston_area": "CF_APIST", "spark": "CF_SPARK"}
+            "piston": "CF_TPIST", "liner": "CF_TLINER", "head_area": "CF_AHEAD", "piston_area": "CF_APIST", "spark": "CF_SPARK", "heat_factor": "CF_HMULT"}
     return {k: float(c[getattr(L, v)]) for k, v in keys.items() if hasattr(L, v)}
 
 
