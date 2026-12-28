@@ -14,7 +14,7 @@ from .openings import openings
 from .shafts import shafts
 
 COEFF_EVERY = 48  # frames between updates of the slowly varying wall coefficients
-PIPE_NOISE = 1.0  # share of the turbulence energy that acts on the whole cross-section at once
+PIPE_NOISE = 0.08  # about 160 eddies of 0.07 D share a cross-section; their pushes add up as 1/sqrt(160)
 
 
 @nb.njit(**FAST)
@@ -86,8 +86,8 @@ def advance(m, dt, mixing, nsc, turbulent):
         flow.k_mixing(n, S, W, G, TH)
     if turbulent:
         flow.k_turbulent_flux(n, S, W)
-        if m.amb[3] > 0.0:
-            flow.k_stress(n, dt, S, W, G, m.rnd, m.amb[3] * PIPE_NOISE)
+        if m.amb[10] > 0.0:
+            flow.k_stress(n, dt, S, W, G, m.rnd, m.amb[10] * PIPE_NOISE)
 
     for c in range(m.cyl_i.shape[0]):
         r = m.cyl_i[c, CI_ROT]

@@ -15,6 +15,7 @@ from .layout import *  # noqa: F401,F403
 from .machines import blower, compressor, inject, orifice_mdot, speaker, turbine
 
 
+PINK = 0.843  # scales three first-order filters, eight apart, to a flat spectrum per octave (+/- 0.5 dB)
 JET_K = 0.07  # turbulence energy of a breaking jet over the square of its excess speed (u'/v = 0.21)
 
 
@@ -239,7 +240,7 @@ def neck_begin(m, k, dt):
     push, slope = 0.0, 0.0
     if kind == NK_COMPRESSOR:
         push, slope = compressor(m, k, ki[k, K_MACH])
-    src = kf[k, KF_DP] - H + push
+    src = kf[k, KF_DP] + kf[k, KF_NOISE] - H + push
     dp = pa - pb + src
     fwd = (md > 0.0) if abs(md) > 1e-12 else (dp > 0.0)
     up, dn = (a, b) if fwd else (b, a)
@@ -325,7 +326,7 @@ def ports_answer(m, e0, e1, pbar, T0, R0, cp0):
         rb, vb, pb, cb = W[row, i], s * W[row + 1, i], W[row + 2, i], W[W_C, i]
         Zc = rb * cb
         kk = 0.5 + 0.5 * pb / (rb * cb * cb)
-        ps = pbar + pf[e, PF_DELTA]
+        ps = pbar + pf[e, PF_JUMP]
         W2 = Zc * Zc * max(1.0 + kk * (ps / pb - 1.0), 0.1)
         Wv = sqrt(W2)
         v = vb + (ps - pb) / Wv
@@ -334,7 +335,7 @@ def ports_answer(m, e0, e1, pbar, T0, R0, cp0):
         else:
             rho = 1.0 / (1.0 / rb - (ps - pb) / W2)
         a = pf[e, PF_A] * rho
-        num += a * ((pb - pf[e, PF_DELTA]) / Wv - vb)
+        num += a * ((pb - pf[e, PF_JUMP]) / Wv - vb)
         den += a / Wv
     return num, den
 
@@ -406,6 +407,8 @@ def junction(m, n, dt):
     Y0 = storage(m, n, dt)
     num0, den0 = necks_answer(m, n, -1)
     num0, den0 = num0 + Y0 * pn, den0 + Y0
+    for e in range(e0, e1):
+        pf[e, PF_JUMP] = pf[e, PF_DELTA] + pf[e, PF_NOISE]
     pbar = nf[n, NF_PBAR]
     for _ in range(12):
         num, den = ports_answer(m, e0, e1, pbar, T0, R0, cp0)
@@ -425,7 +428,7 @@ def junction(m, n, dt):
         rb, vb, pb, cb = W[row, i], s * W[row + 1, i], W[row + 2, i], W[W_C, i]
         Zc = rb * cb
         kk = 0.5 + 0.5 * pb / (rb * cb * cb)
-        ps = pbar + pf[e, PF_DELTA]
+        ps = pbar + pf[e, PF_JUMP]
         W2 = Zc * Zc * max(1.0 + kk * (ps / pb - 1.0), 0.1)
         v = vb + (ps - pb) / sqrt(W2)
         if v <= 0.0:
@@ -496,8 +499,15 @@ def junction(m, n, dt):
 
     # momentum carried across: jets keep their direction (ejector effect, Borda-Carnot recovery)
     out = 1e-12
+    slow = 0.0
     for e in range(e0, e1):
         out += max(-pf[e, PF_MDOT], 0.0)
+        slow += max(-pf[e, PF_MDOT], 0.0) * pf[e, PF_V]
+    slow /= out
+    for e in range(e0, e1):  # what a stream loses by slowing down becomes turbulence in the next step
+        if pf[e, PF_MDOT] > 0.0 and mi > 1e-12:
+            w = max(-pf[e, PF_V] - slow, 0.0)
+            nf[n, NF_K] += pf[e, PF_MDOT] / mi * JET_K * w * w
     for e in range(e0, e1):
         tgt = 0.0
         if pf[e, PF_MDOT] < 0.0:
@@ -645,36 +655,88 @@ def couple(m, dt):
             rad_end(m.rad, ki[k, K_RAD], dt, kf[k, KF_Q])
 
 
+@nb.njit(**INLINE)
+def junction_speed(m, n):
+    """Mean speed at which gas leaves a junction."""
+    x = y = 0.0
+    for e in range(m.nodes_i[n, NI_P0], m.nodes_i[n, NI_P0] + m.nodes_i[n, NI_NP]):
+        if m.ports_f[e, PF_MDOT] < 0.0:
+            x -= m.ports_f[e, PF_MDOT]
+            y -= m.ports_f[e, PF_MDOT] * m.ports_f[e, PF_V]
+    return y / x if x > 1e-12 else 0.0
+
+
+@nb.njit(**INLINE)
+def drag_noise(f, k, j, ut, share, rho, c, z, D, gap, fdt):
+    """Random pressure step (Pa) across a constriction, from the turbulence of its jet.
+
+    The jet (speed ut, `share` of the duct's area) breaks up against walls and pushes on them: a
+    dipole. At low Mach numbers its strength is 0.08 % of the dynamic pressure per third octave, up to
+    a Strouhal number of 2.5 (Nelson & Morfey 1981, Oldham & Ukpoho 1990; the plane-wave part). Fast
+    jets add 1e-4 M^3 of their kinetic power around 0.2 ut / gap (IEC 60534-8-3).
+    f[k, j:j+4] holds the filters: three first-order ones make the flat spectrum, one the fast jet's.
+    """
+    x = np.random.standard_normal()
+    q = 0.5 * rho * ut * ut
+    fc = 2.5 * ut / max((1.0 - share) * 0.5 * D, 2e-3) + 1.0
+    amp = 7.9e-4 * (1.0 - share) * q * sqrt(1.0 / (0.463 * fdt)) * PINK
+    y = 0.0
+    for i in range(3):
+        g = 1.0 - exp(-2.0 * pi * min(fc * fdt, 2.0))
+        f[k, j + i] += g * (x - f[k, j + i])
+        y += amp / sqrt(fc) * f[k, j + i]
+        fc *= 0.125
+    mach = ut / c
+    fc = 0.4 * ut / max(gap, 1e-4) + 1.0
+    g = 1.0 - exp(-2.0 * pi * min(fc * fdt, 5.0))
+    f[k, j + 3] += g * (x - f[k, j + 3])
+    p2 = 1.0e-4 * mach * mach * mach * q * ut * share * z * min(0.318 / (fdt * fc), 1.0)
+    return y + 2.0 * sqrt(p2 * (2.0 - g) / g) * f[k, j + 3]
+
+
 @nb.njit(**FAST)
 def flow_noise(m, fdt):
-    """Turbulence behind valves and throttles, as a random pressure at the pipe end.
-
-    Radiated power is 1e-4 M^3 of the jet's kinetic power (dipole scaling); its spectrum is flat up
-    to Strouhal 0.2 of the valve gap, far above the audible band, so white noise of the matching
-    spectral density is used. m.amb[3] scales it (0 switches it off).
-    """
-    pf, pi_, nf = m.ports_f, m.ports_i, m.nodes_f
+    """Turbulence noise of valves, throttles, sudden widenings and bends. m.amb[3] scales it."""
+    pf, pi_, nf, kf, ki = m.ports_f, m.ports_i, m.nodes_f, m.necks_f, m.necks_i
     for e in range(pi_.shape[0]):
-        k = pi_[e, PI_VALVE]
-        if k < 0:
-            continue
-        n = pi_[e, PI_NODE]
-        a = min(m.valves_f[k, VF_NOW] / pf[e, PF_A], 1.0)
-        if a < 1e-3 or a > 0.98:
-            pf[e, PF_NOISE] = 0.0
-            continue
-        i = pi_[e, PI_CELL]
-        out = pf[e, PF_V] > 0.0  # node -> pipe
+        k, n, i = pi_[e, PI_VALVE], pi_[e, PI_NODE], pi_[e, PI_CELL]
+        A, v = pf[e, PF_A], pf[e, PF_V]
+        z = m.S[RHO, i] * m.W[W_C, i]
+        pf[e, PF_NOISE] = 0.0
+        out = v > 0.0  # node -> pipe
         T = nf[n, NF_T] if out else m.S[TEM, i]
-        p_up = max(nf[n, NF_P], pf[e, PF_PS])
-        rho = p_up / (nf[n, NF_R] * T) * 0.8
         c = sqrt(1.33 * nf[n, NF_R] * T)
-        ut = min(abs(pf[e, PF_MDOT]) / (rho * a * pf[e, PF_A]), c)
-        mach = ut / c
-        p2 = 1.0e-4 * mach ** 3 * 0.5 * rho * ut ** 3 * a * m.S[RHO, i] * m.W[W_C, i]
-        gap = 0.25 * a * sqrt(4.0 * pf[e, PF_A] / pi)
-        fc = 0.2 * ut / gap + 1.0
-        pf[e, PF_NOISE] = m.amb[3] * sqrt(p2 * min(0.5 / (fdt * 1.5 * fc), 1.0)) * np.random.standard_normal()
+        if k >= 0:
+            a = min(m.valves_f[k, VF_NOW] / A, 1.0)
+            if a < 1e-3 or a > 0.98:
+                continue
+            rho = max(nf[n, NF_P], pf[e, PF_PS]) / (nf[n, NF_R] * T) * 0.8
+            ut = min(abs(pf[e, PF_MDOT]) / (rho * a * A), c)
+            D = sqrt(4.0 * A / pi)
+            pf[e, PF_NOISE] = 0.5 * m.amb[3] * drag_noise(pf, e, PF_NS, ut, a, rho, c, z, D, 0.25 * a * D, fdt)
+        elif not out:
+            loss = pf[e, PF_BEND]  # a bend acts like a constriction with the same pressure loss
+            if m.nodes_i[n, NI_KIND] == N_JUNCTION:
+                w = max(-v - junction_speed(m, n), 0.0) / max(-v, 1e-3)
+                loss += w * w
+            if loss > 1e-3 and -v > 1.0:
+                s = 1.0 / (1.0 + sqrt(loss))
+                ut = min(-v / s, c)
+                D = sqrt(4.0 * A / pi)
+                pf[e, PF_NOISE] = m.amb[3] * drag_noise(pf, e, PF_NS, ut, s, m.S[RHO, i], c, z, D, sqrt(s) * D, fdt)
+    for k in range(ki.shape[0]):
+        kf[k, KF_NOISE] = 0.0
+        kind = ki[k, K_KIND]
+        if (kind != NK_PLAIN and kind != NK_TURBINE) or ki[k, K_RAD] >= 0 or kf[k, KF_AEFF] < 1e-9:
+            continue
+        u = ki[k, K_A] if kf[k, KF_MDOT] > 0.0 else ki[k, K_B]
+        T = nf[u, NF_T]
+        c = sqrt(1.33 * nf[u, NF_R] * T)
+        rho = max(kf[k, KF_RHO], 1e-3)
+        area = kf[k, KF_AEFF]
+        full = max(area, kf[k, KF_DUCT])
+        ut = min(abs(kf[k, KF_MDOT]) / (0.8 * rho * area), c)
+        kf[k, KF_NOISE] = m.amb[3] * drag_noise(kf, k, KF_NS, ut, area / full, rho, c, rho * c, sqrt(4.0 * full / pi), sqrt(area), fdt)
 
 
 @nb.njit(**FAST)

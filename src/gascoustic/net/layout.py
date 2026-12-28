@@ -43,8 +43,8 @@ NNF = 23  # NF_TBURN: temperature of the not yet scavenged burned gas in a chamb
 NPI = 11  # PI_GROUP >= 0: several volumes share this pipe end (rotary ports); PI_FUEL: injector or -1;
 # PI_LAT: window of a three-dimensional chamber this pipe looks into, or -1
 (PF_A, PF_KIN, PF_NX, PF_NY, PF_NZ, PF_DELTA, PF_MDOT, PF_V, PF_STRAT, PF_PS, PF_FUEL, PF_T,
- PF_NOISE, PF_SHARE, PF_K) = range(15)
-NPF = 15
+ PF_NOISE, PF_SHARE, PF_JUMP, PF_BEND, PF_NS) = range(17)
+NPF = 20  # PF_JUMP: pressure step of jets and noise at a junction; PF_NS: four noise filters; PF_BEND: loss of the pipe's bends
 
 # --- valves / variable openings
 (V_CONST, V_TABLE, V_CONTROL, V_REED, V_CAM, V_RELIEF) = range(6)
@@ -69,8 +69,8 @@ NRAD = 11
 NKI = 8
 (NK_PLAIN, NK_JET, NK_COMPRESSOR, NK_TURBINE, NK_BLOWER, NK_SPEAKER) = range(6)
 (KF_AREA, KF_LEN, KF_CDF, KF_CDR, KF_MDOT, KF_DP, KF_AEFF, KF_ALPHA, KF_BETA, KF_RHO, KF_Q,
- KF_P1, KF_P2, KF_P3, KF_P4, KF_P5, KF_P6, KF_P7, KF_P8, KF_S1, KF_S2, KF_S3, KF_RV, KF_KAPPA, KF_DH) = range(25)
-NKF = 25  # KF_DH: work done on each kilogram that passes, J/kg
+ KF_P1, KF_P2, KF_P3, KF_P4, KF_P5, KF_P6, KF_P7, KF_P8, KF_S1, KF_S2, KF_S3, KF_RV, KF_KAPPA, KF_DH, KF_NOISE, KF_DUCT, KF_NS) = range(28)
+NKF = 31  # KF_DH: work done on each kilogram that passes, J/kg; KF_DUCT: area of the pipes around it
 
 # --- turbomachines and blowers: a neck plus a place on a shaft
 (TI_KIND, TI_NECK, TI_ROT, TI_CTRL, TI_MAP) = range(5)

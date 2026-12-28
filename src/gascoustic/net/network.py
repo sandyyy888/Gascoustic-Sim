@@ -111,6 +111,7 @@ class Network:
         self.chambers: list[dict] = []  # volumes whose sound field is resolved in 3D
         self.octane = 95.0
         self.flow_noise = 0.0  # scale of turbulence noise at valves and in pipes (1 = physical estimate)
+        self.pipe_noise = None  # the same for the turbulence inside the pipes alone; None: as flow_noise
         self.turbulence = True  # carry turbulence energy along the pipes
         self.notes: list[str] = []
         self.meta: dict[str, Any] = {}
@@ -439,7 +440,7 @@ class Network:
                 win_l.extend(first + q_ for q_ in covered)
             pi_[j] = cell, fc, sgn, idx[node], valve, q, s, k, g, e.fuel, window
             pf[j, L.PF_SHARE] = 1.0
-            pf[j, L.PF_A], pf[j, L.PF_KIN], pf[j, L.PF_STRAT] = area, e.loss, e.stratify
+            pf[j, L.PF_A], pf[j, L.PF_KIN], pf[j, L.PF_STRAT], pf[j, L.PF_BEND] = area, e.loss, e.stratify, p.bend_loss
             pf[j, L.PF_NX:L.PF_NZ + 1] = e.dir
             port_index.setdefault((p.id, "a" if sgn > 0 else "b"), j)
 
@@ -510,7 +511,7 @@ class Network:
             kf[k, L.KF_LEN] = max(d["length"] + d.get("end_correction", 0.6) * r, 1e-4)
             cd = d["cd"]
             kf[k, L.KF_CDF], kf[k, L.KF_CDR] = cd if isinstance(cd, (list, tuple)) else (cd, cd)
-            kf[k, L.KF_RV] = d.get("resistance", 0.0)
+            kf[k, L.KF_RV], kf[k, L.KF_DUCT] = d.get("resistance", 0.0), d.get("duct", 0.0)
             if d["kind"] == "jet":
                 kf[k, L.KF_P1:L.KF_P6 + 1] = (d["window"], d["channel"], d.get("offset", 0.0),
                                               d.get("convection", 0.4), d.get("full_pressure", 1.0),
@@ -589,7 +590,8 @@ class Network:
                     nf[k, L.NF_V] = Vk
 
         r = fluid.reaction
-        amb = np.zeros(10)
+        amb = np.zeros(11)
+        amb[10] = self.flow_noise if self.pipe_noise is None else self.pipe_noise
         amb[9] = r.lhv if r else 0.0
         amb[8] = float(groups)
         amb[0], amb[1] = self.p, self.T

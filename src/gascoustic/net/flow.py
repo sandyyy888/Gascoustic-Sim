@@ -516,11 +516,12 @@ def k_coefficients(n, S, G, TH, weight):
         G[G_FB, i] = (1.0 - lam) * ft / (2.0 * D) * G[G_FM, i] + 0.5 * G[G_KB, i]
         h_lam = 3.66 * mu * cp / (pr * D)
         # turbulence beyond what the pipe itself would make (behind valves, bends) scrubs the wall too
-        extra = max(G[G_K2, i] - 3.83 * 0.125 * ft * ur * ur, 0.0)
+        extra = max(G[G_K2, i] - 3.0 * 0.125 * ft * ur * ur, 0.0)
         h_tur = 0.125 * ft * rho * sqrt(ur * ur + 5.0 * extra) * cp * exp(-0.6667 * log(pr))
         h = lam * h_lam + (1.0 - lam) * max(h_tur, h_lam)
         G[G_HC, i] = h * G[G_HM, i] * 4.0 / D
-        G[G_PK, i] = 0.22 * (1.0 - lam) * ft / (2.0 * D) * G[G_FM, i] + 0.5 * G[G_KB, i]
+        # 15 % of the friction power reaches the large eddies: gives k = 3 u*^2 in a long pipe
+        G[G_PK, i] = 0.15 * (1.0 - lam) * ft / (2.0 * D) * G[G_FM, i] + 0.5 * G[G_KB, i]
         G[G_KD, i] = 2.35 / D
         a2 = 0.25 * D * D
         G[G_VR, i] = nu / a2 * G[G_AC, i]
