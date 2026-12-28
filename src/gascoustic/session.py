@@ -25,6 +25,7 @@ class Block:
     probes: dict  # id -> raw channels [n, 6]
     sources: np.ndarray
     crank: np.ndarray
+    snaps: tuple | None = None
 
     @staticmethod
     def join(blocks):
@@ -93,6 +94,14 @@ class Session:
             if f >= 1.0:
                 a[4] = "done"
 
+    def _block(self, r):
+        return Block(self.rate, r.t, self.listener.process(r.sources), r.probes, r.sources, r.crank, r.snaps)
+
+    def capture(self, frames, every) -> Block:
+        """Advance by a fixed number of samples while storing the complete state every few samples."""
+        self._automate()
+        return self._block(self.sim.run(frames=frames, snap_every=every))
+
     def run(self, seconds) -> Block:
         """Advance; controls are updated every few milliseconds."""
         n = max(int(round(seconds * self.rate)), 1)
@@ -101,8 +110,7 @@ class Session:
         while n > 0:
             self._automate()
             k = min(step, n)
-            r = self.sim.run(frames=k)
-            out.append(Block(self.rate, r.t, self.listener.process(r.sources), r.probes, r.sources, r.crank))
+            out.append(self._block(self.sim.run(frames=k)))
             n -= k
         return Block.join(out) if len(out) > 1 else out[0]
 

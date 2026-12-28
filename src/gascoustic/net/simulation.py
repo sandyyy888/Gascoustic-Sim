@@ -19,6 +19,7 @@ class Record:
     probes: dict  # id -> array [n, 6]: p, T, rho, u, Y1, Y2
     sources: np.ndarray  # [n_sources, n, 4]: volume flow out, exit velocity, density, temperature
     crank: np.ndarray  # [n, 3]: angle deg, rpm, gas torque
+    snaps: tuple | None = None  # (cells [k, 4, cell], nodes [k, 4, node]) if requested
 
     @property
     def n(self):
@@ -87,13 +88,19 @@ class Simulation:
         return float(self.model.crank[L.X_OMEGA] * 30 / np.pi)
 
     # --- time marching ---------------------------------------------------------------------------
-    def run(self, seconds=None, frames=None) -> Record:
+    def run(self, seconds=None, frames=None, snap_every=0) -> Record:
+        """Advance the simulation. snap_every > 0 also stores the whole state every so many samples."""
         n = int(round(seconds * self.rate)) if frames is None else int(frames)
+        ns = (n + snap_every - 1) // snap_every if snap_every else 0
+        cells = np.zeros((ns, 4, self.model.S.shape[1]), np.float32)
+        nodes = np.zeros((ns, 4, self.model.nodes_f.shape[0]), np.float32)
         t0 = self.time
         probes = np.zeros((len(self.probe_ids), n, L.PROBE_CH))
         src = np.zeros((len(self.sources), n, L.SRC_CH))
         crank = np.zeros((n, 3))
         block = 48 if self._blown else 960  # keep reservoirs and wall temperatures up to date
+        if snap_every:
+            block = max(block // snap_every, 1) * snap_every
         for a in range(0, n, block):
             b = min(a + block, n)
             for i, slot, full, p_rest in self._blown:
@@ -105,13 +112,14 @@ class Simulation:
                 m.nodes_f[i, L.NF_Y2] = 1.0 / (1.0 + m.amb[4] * max(m.ctrl[L.U_LAMBDA], 0.3)) if on else 0.0
                 m.nodes_f[i, L.NF_R] = self.net.fluid.R(0.0, m.nodes_f[i, L.NF_Y2])
             k = _run(self.model, b - a, 1.0 / self.rate, self.cfl, self.net.mixing and self.scalars > 0, self.scalars,
-                     probes[:, a:b], src[:, a:b], crank[a:b])
+                     probes[:, a:b], src[:, a:b], crank[a:b], snap_every,
+                     cells[a // snap_every:] if snap_every else cells, nodes[a // snap_every:] if snap_every else nodes)
             if k < 0:
                 raise SimulationError(self._diagnose())
             self.total_steps += k
             if self._walls:
                 self._update_walls((b - a) / self.rate)
-        return Record(self.rate, t0, dict(zip(self.probe_ids, probes)), src, crank)
+        return Record(self.rate, t0, dict(zip(self.probe_ids, probes)), src, crank, (cells, nodes) if snap_every else None)
 
     def _diagnose(self):
         S = self.model.S

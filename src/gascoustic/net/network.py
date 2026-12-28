@@ -12,6 +12,7 @@ junctions. Everything an engine needs (cylinders, valves, turbo parts) is built 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -124,14 +125,18 @@ class Network:
         self.tables.append(np.interp(np.linspace(0, 1, NTAB), x, v))
         return len(self.tables) - 1
 
-    def control(self, name, value=0.0, lo=0.0, hi=1.0, label=None, unit=""):
-        """A live input that valves, holes and jets can follow; returns its slot."""
+    def control(self, name, value=0.0, lo=0.0, hi=1.0, label=None, unit="", scale=1.0):
+        """A live input that valves, holes and jets can follow; returns its slot.
+
+        `scale` and `unit` say what a value of 1 means to the user (for example 500 Pa).
+        """
         if name not in self.controls:
             slot = L.U_USER + len(self.controls)
             if slot >= L.NU:
                 raise ValueError("too many user controls (max 32)")
+            nice = re.sub(r"(?<=[a-z])(?=\d)", " ", name.replace("_", " "))
             self.controls[name] = {"slot": slot, "value": value, "lo": lo, "hi": hi,
-                                   "label": label or name.replace("_", " "), "unit": unit}
+                                   "label": label or nice[:1].upper() + nice[1:], "unit": unit, "scale": scale}
         return self.controls[name]["slot"]
 
     def valve(self, kind="const", area=0.0, **kw):

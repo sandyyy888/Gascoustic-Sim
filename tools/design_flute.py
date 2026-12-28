@@ -148,7 +148,7 @@ if __name__ == "__main__":
         prev, x0 = f"n{i + 1}", h
     y.append(f"  - {{id: foot, from: {prev}, to: open, length: {(length - x0) * 1e3:.2f} mm, diameter: {BORE * 1e3:g} mm}}")
     y += ["holes:", f"  - id: mouth_hole", "    from: emb", "    to: open", f"    area: {EMB_AREA * 1e6:g} mm2", f"    length: {EMB_LEN * 1e3:g} mm",
-          "    jet: {control: blow, pressure: 500 Pa, window: 7.5 mm, height: 1.0 mm, offset: 0.1 mm, turbulence: 0.02}"]
+          "    jet: {control: blow, pressure: 500 Pa, window: 7.5 mm, height: 1.0 mm, offset: 0.1 mm, turbulence: 0.02, initial: 0.649}"]
     for i, d in enumerate(HOLES):
         y.append(f"  - {{id: hole{i + 1}, from: n{i + 1}, to: flanged, diameter: {d * 1e3:g} mm, length: {WALL * 1e3:g} mm, control: hole{i + 1}, initial: 0}}")
     y.append("notes:   # hole1 is nearest the foot; 1 = open")

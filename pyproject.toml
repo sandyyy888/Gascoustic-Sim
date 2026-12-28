@@ -21,7 +21,7 @@ gascoustic = "gascoustic.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-gascoustic = ["gas/*.json", "presets/*.yaml", "gui/static/*", "field2d/*.wgsl"]
+gascoustic = ["gas/*.json", "presets/*.yaml", "gui/static/*", "gui/static/fonts/*", "field2d/*.wgsl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

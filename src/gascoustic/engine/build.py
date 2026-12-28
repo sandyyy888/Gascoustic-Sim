@@ -224,12 +224,13 @@ class EngineBuilder:
         # schematic: one row per cylinder, bank after bank
         y = {}
         row = 0.0
+        pitch = 0.42 if n <= 4 else 0.34 if n <= 6 else 0.29
         for b in banks:
             for c in b:
                 y[c] = row
-                row += 0.30
-            row += 0.18
-        mid = (row - 0.48) / 2
+                row += pitch
+            row += 0.16
+        mid = (row - 0.16 - pitch) / 2
         y = {c: v - mid for c, v in y.items()}
         comb = {"CF_VDISP": vd, "CF_AP": ap, "CF_R": stroke / 2, "CF_L": rod, "CF_OFF": off, "CF_VC": vd / (cr - 1),
                 "CF_BORE": bore, "CF_PERIOD": 720.0, "CF_AHEAD": 1.25 * ap, "CF_APIST": 1.05 * ap,
@@ -248,7 +249,7 @@ class EngineBuilder:
         self.crank(vd * n, stroke, 2.0, 0.035 + 0.07 * vd * n * 1e3)
         net.meta.update(layout=layout, cylinders=n, firing_order=order, banks=banks, bore=bore, stroke=stroke, rod=rod,
                         compression_ratio=cr, phases=[phases[c] for c in range(1, n + 1)], period=720.0,
-                        timing=dict(ivo=ivo, ivc=ivc, evo=evo, evc=evc))
+                        timing=dict(ivo=ivo, ivc=ivc, evo=evo, evc=evc), row=min(pitch, 0.36))
         self.intake(banks, throttled=not diesel)
         self.exhaust(banks)
         e.done()
@@ -295,7 +296,7 @@ class EngineBuilder:
                 top.path = [[xr - 0.16, d["y"]], [xr, d["y"]]]
                 p = net.pipe(f"intake{c}", End(f"itb{c}", loss=0.02), self.intake_end(d),
                              length=L_, diameter=D, **cars)
-                p.path = curve([xr, d["y"]], [-0.06, d["y"]])
+                p.path = curve([xr, d["y"]], [-0.075, d["y"]])
             s.done()
             return
         V = s.positive("plenum", "volume", 0.8 * self.vd_total)
@@ -317,7 +318,7 @@ class EngineBuilder:
                 d = self.cyl[c]
                 p = net.pipe(f"intake{c}", End(pl, loss=bell), self.intake_end(d),
                              length=L_, diameter=D, **cars)
-                p.path = [[xr + 0.08, d["y"]], [-0.06, d["y"]]]
+                p.path = [[xr + 0.08, d["y"]], [-0.075, d["y"]]]
             v = self.throttle_valve(dth) if throttled else -1
             x1 = xr - 0.08 - span(Ld)
             if box > 0:
@@ -389,7 +390,7 @@ class EngineBuilder:
             p = net.pipe(f"exhaust{c}", self.exhaust_end(d), End(node, dir=dirn),
                          length=Lp + L_, profile=pp, heat=1.0, bend_loss=0.3, **self.hot(1000.0, grid=1500.0))
             p.wall_auto["cooled"] = (Lp, Tp)
-            p.path = curve([0.06, d["y"]], target)
+            p.path = curve([0.075 if self.type != "rotary" else 0.165, d["y"]], target)
 
         lines = []  # (current node, x, y, diameter)
         for b, bank in enumerate(banks):
@@ -690,7 +691,7 @@ class EngineBuilder:
             net.cylinders.append({"node": node, "case": case, "f": {**comb, "CF_PHASE": phases[c]}, "i": {"CI_KIND": 0, **icomb}})
             tv = net.valve("table", 1.0, table=tab_t, cyl=c - 1)
             p = net.pipe(f"transfer{c}", End(case, loss=0.3), End(node, valve=tv), length=Lt, diameter=Dt, wall_temperature=370.0, group="intake")
-            p.path = curve([-0.10, y[c] + 0.26], [-0.06, y[c] + 0.02], 6)
+            p.path = curve([-0.10, y[c] + 0.26], [-0.075, y[c] + 0.02], 6)
             box = net.node(f"carb{c}", "volume", V=5e-5, pos=[-0.30 - span(Li), y[c] + 0.26])
             q = net.pipe(f"bell{c}", End(inlet, loss=0.05), End(box, valve=self.throttle_valve(dth)), length=0.06, diameter=[1.2 * Di, dth],
                          wall_temperature=self.T0, group="intake")
@@ -761,10 +762,11 @@ class EngineBuilder:
                         timing=dict(ivo=ito, ivc=itc, evo=exo, evc=exc))
         self.intake([list(range(1, n + 1))])
         self.exhaust([list(range(1, n + 1))])
-        for r in range(1, n + 1):  # ports are 0.17 away from the rotor centre in the drawing
-            for pid, sgn in ((f"intake{r}", -1), (f"exhaust{r}", 1)):
-                p = net.get_pipe(pid)
-                p.path = [[q[0] + sgn * 0.13, q[1]] for q in p.path] if sgn < 0 else [[max(q[0], 0.17), q[1]] for q in p.path]
+        for r in range(1, n + 1):  # the housing is wider than a cylinder
+            for pid in (f"intake{r}", f"trumpet{r}"):
+                if any(q.id == pid for q in net.pipes):
+                    p = net.get_pipe(pid)
+                    p.path = [[q[0] - 0.09, q[1]] for q in p.path]
         e.done()
 
 

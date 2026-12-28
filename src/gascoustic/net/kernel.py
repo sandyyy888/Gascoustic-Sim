@@ -174,6 +174,22 @@ def record(m, f, probe_out):
             probe_out[k, f, 5] = nf[i, NF_Y2]
 
 
+@nb.njit(**FAST)
+def snapshot(m, cells, nodes):
+    """Store p, T, u, y1 of every cell and p, T, y1, V of every node (for the slow-motion view)."""
+    S, nf = m.S, m.nodes_f
+    for i in range(S.shape[1]):
+        ri = 1.0 / S[RHO, i]
+        y1, y2 = S[SP1, i] * ri, S[SP2, i] * ri
+        R = m.TH[0, 12] + y1 * m.TH[1, 12] + y2 * m.TH[2, 12]
+        cells[0, i] = S[RHO, i] * R * S[TEM, i]
+        cells[1, i] = S[TEM, i]
+        cells[2, i] = S[MOM, i] * ri
+        cells[3, i] = y1
+    for n in range(nf.shape[0]):
+        nodes[0, n], nodes[1, n], nodes[2, n], nodes[3, n] = nf[n, NF_P], nf[n, NF_T], nf[n, NF_Y1], nf[n, NF_V]
+
+
 @nb.njit(error_model="numpy", nogil=True, cache=True)  # deliberately without fastmath: NaN must be seen
 def healthy(m):
     s = 0.0
@@ -191,7 +207,7 @@ def seed_random(seed):
 
 
 @nb.njit(**FAST)
-def run(m, nframes, fdt, cfl, mixing, nsc, probe_out, src_out, crank_out):
+def run(m, nframes, fdt, cfl, mixing, nsc, probe_out, src_out, crank_out, snap_every, snap_cells, snap_nodes):
     """Advance by nframes output samples of length fdt, sub-stepping as stability demands."""
     S, W, G = m.S, m.W, m.G
     n = S.shape[1]
@@ -257,6 +273,8 @@ def run(m, nframes, fdt, cfl, mixing, nsc, probe_out, src_out, crank_out):
         if frame % 8 == 0:
             floors(m)
         record(m, f, probe_out)
+        if snap_every > 0 and f % snap_every == 0 and f // snap_every < snap_cells.shape[0]:
+            snapshot(m, snap_cells[f // snap_every], snap_nodes[f // snap_every])
         m.diag[D_TIME] += fdt
         m.diag[D_FRAME] += 1.0
     m.diag[D_NSUB] = steps / max(nframes, 1)
