@@ -37,6 +37,8 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 19px; background: cu
 .bar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--bar); border-bottom: 1px solid var(--line); }
 .bar .title { font-weight: 600; font-size: 17px; border-color: transparent; background: transparent; padding: 3px 8px; display: inline-flex; align-items: center; gap: 9px; margin-left: -8px; }
 .bar .title:hover { background: var(--paper); }
+#fps { color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 124px; text-align: right; }
+#fps.slow { color: var(--warn, #b3261e); }
 #speed { min-width: 118px; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 316px; grid-template-rows: minmax(260px, 1.25fr) minmax(210px, 1fr); }
@@ -102,7 +104,19 @@ details > div { display: grid; gap: 9px; }
 
 .bench { background: var(--paper); border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) 372px; min-height: 0; }
 #strips { overflow-y: auto; min-width: 0; }
-.strip { display: grid; grid-template-columns: 196px minmax(0, 1fr); border-bottom: 1px solid var(--line-soft); }
+#strips { position: relative; }
+.scope-stage { position: sticky; top: 0; height: 0; z-index: 1; pointer-events: none; }
+.scope-stage canvas { position: absolute; left: 250px; top: 0; }
+.scope-stage .cross { position: absolute; left: 0; top: 0; width: 1px; background: var(--ink); }
+.strip { display: grid; grid-template-columns: 250px minmax(0, 1fr); border-bottom: 1px solid var(--line-soft); }
+.scope-rows { display: grid; grid-auto-rows: minmax(84px, 1fr); min-height: calc(100% - 24px); }
+.strip .track { position: relative; z-index: 2; cursor: crosshair; }
+.strip .at { position: absolute; left: calc(var(--x, 0px) + 6px); top: 4px; padding: 0 4px; background: rgba(248, 249, 248, .88); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.scope-rows.late .at { left: auto; right: calc(100% - var(--x, 0px) + 6px); }
+.strip .pick { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.strip .nums { display: flex; gap: 5px; align-items: baseline; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 500; white-space: nowrap; }
+.strip .nums small { font-weight: 400; color: var(--ink-2); font-size: 12.5px; }
+.strip .nums .n { min-width: 4.6ch; } .strip .nums .u { font-weight: 400; color: var(--ink-2); }
 .strip .who { padding: 7px 8px 7px 12px; display: grid; gap: 3px; align-content: start; }
 .strip .name { display: flex; gap: 8px; align-items: baseline; font-weight: 500; line-height: 1.15; }
 .strip .chip { flex: none; width: 20px; height: 20px; border-radius: 50%; color: #fff; text-align: center; font-size: 13px; line-height: 20px; font-weight: 600; align-self: start; }
@@ -110,14 +124,15 @@ details > div { display: grid; gap: 9px; }
 .strip select:hover { border-color: var(--line); }
 .strip .tools { display: flex; gap: 4px; align-items: center; }
 .strip .tools button { padding: 1px 7px; font-size: 13px; }
-.strip canvas { width: 100%; height: 92px; display: block; cursor: col-resize; }
-.strip-axis { display: grid; grid-template-columns: 196px minmax(0, 1fr); position: sticky; bottom: 0; background: var(--paper); }
+.strip-axis { display: grid; grid-template-columns: 250px minmax(0, 1fr); position: sticky; bottom: 0; background: var(--paper); z-index: 3; }
+.strip-axis .opt { padding-left: 9px; color: var(--ink-2); line-height: 24px; } .strip-axis select { border-color: transparent; background: transparent; padding: 0 2px; color: var(--ink-2); }
 .strip-axis canvas { width: 100%; height: 24px; display: block; }
 .empty { padding: 26px 16px; color: var(--ink-2); max-width: 46ch; }
 .spectrum { margin: 0; border-left: 1px solid var(--line-soft); padding: 8px 10px 6px; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .spectrum figcaption { display: flex; justify-content: space-between; gap: 10px; font-weight: 500; }
 .spectrum figcaption output { font-weight: 400; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.spectrum canvas { flex: 1; min-height: 0; width: 100%; }
+.spec-box { position: relative; flex: 1; min-height: 0; } .spec-box canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.spec-box .fire { position: absolute; left: 0; top: 0; bottom: 20px; border-left: 1.5px dashed var(--ink-2); } .spec-box .fire b { font-weight: 400; font-size: 12.5px; color: var(--ink-2); padding-left: 5px; white-space: nowrap; }
 
 dialog { border: 1px solid var(--line); border-radius: 5px; padding: 0; background: var(--console); color: var(--ink); width: min(760px, 94vw); max-height: 92vh; }
 dialog::backdrop { background: rgba(22, 25, 26, .55); }
