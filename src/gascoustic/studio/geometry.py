@@ -189,7 +189,7 @@ def _split_ends(V, T):
         return loops[0], np.unique(T[f[1]]), np.delete(T, f[1], 0)
     if len(faces) < 2:
         raise ConfigError("no two flat ends found. Export the inside of one pipe with square-cut ends, or leave the ends open")
-    # among all pairs of flat faces take the ones that are round and far apart compared with their size
+    # among all pairs of flat faces take two that are compact, alike and far apart compared with their size
     best = None
     for i in range(len(faces)):
         for j in range(i):
@@ -197,7 +197,8 @@ def _split_ends(V, T):
             if len(np.intersect1d(T[a[1]], T[b[1]])):
                 continue  # neighbours, for example two sides of a square duct
             fill = min(a[0] / (math.pi * a[4] ** 2 + 1e-300), b[0] / (math.pi * b[4] ** 2 + 1e-300))
-            score = fill * min(a[0], b[0]) / max(a[0], b[0]) ** 0.5 * (1 if fill > 0.5 else 0.2)
+            far = float(np.linalg.norm(a[2] - b[2])) / math.sqrt(max(a[0], b[0]))
+            score = fill * min(a[0], b[0]) / max(a[0], b[0]) * min(far, 3.0) * (1 if fill > 0.5 else 0.2)
             if best is None or score > best[0]:
                 best = (score, a, b)
     if best is None:
@@ -208,8 +209,9 @@ def _split_ends(V, T):
 
 
 # --- the smooth function from end to end ---------------------------------------------------------------------------
-def _refine(V, T, longest):
-    """Split long edges, so that the function has enough places to live on."""
+def _refine(V, T, longest, mark):
+    """Split long edges, so that the function has enough places to live on. mark: 1 and 2 for the corners
+    on the two ends; new points between two of them belong to that end as well."""
     for _ in range(12):
         E = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
         L = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1).reshape(3, -1)
@@ -224,6 +226,7 @@ def _refine(V, T, longest):
         uniq = np.unique(keys, axis=0)
         mid = dict(zip(map(tuple, uniq), range(len(V), len(V) + len(uniq))))
         V = np.concatenate([V, 0.5 * (V[uniq[:, 0]] + V[uniq[:, 1]])])
+        mark = np.concatenate([mark, np.where(mark[uniq[:, 0]] == mark[uniq[:, 1]], mark[uniq[:, 0]], 0)])
         out = []
         for t in T:
             e = [mid.get((min(t[i], t[(i + 1) % 3]), max(t[i], t[(i + 1) % 3]))) for i in range(3)]
@@ -242,7 +245,7 @@ def _refine(V, T, longest):
                 else:
                     out += [(a, e[0], d), (e[0], e[1], d), (e[0], b, e[1])]
         T = np.array(out)
-    return V, T
+    return V, T, np.where(mark == 1)[0], np.where(mark == 2)[0]
 
 
 def _spread(V, T, end0, end1):
@@ -255,7 +258,7 @@ def _spread(V, T, end0, end1):
         I += [T[:, a], T[:, b]]
         J += [T[:, b], T[:, a]]
         W += [w, w]
-    I, J, W = np.concatenate(I), np.concatenate(J), np.clip(np.concatenate(W), 1e-6, 1e6)
+    I, J, W = np.concatenate(I), np.concatenate(J), np.clip(np.concatenate(W), -1e6, 1e6)
     diag = np.bincount(I, W, n)
     fixed = np.zeros(n, bool)
     fixed[end0] = fixed[end1] = True
@@ -319,9 +322,11 @@ def pipe_from_mesh(V, T, name="", stations=121) -> PipeShape:
         raise ConfigError("the two ends touch each other; this does not look like a pipe")
     c0, c1 = V[e0].mean(0), V[e1].mean(0)
     r = 0.5 * (np.linalg.norm(V[e0] - c0, axis=1).max() + np.linalg.norm(V[e1] - c1, axis=1).max())
-    V, W = _refine(V, W, 0.6 * r)
+    mark = np.zeros(len(V), int)
+    mark[e0], mark[e1] = 1, 2
+    V, W, e0, e1 = _refine(V, W, 0.6 * r, mark)
     u = _spread(V, W, e0, e1)
-    grid = (np.arange(stations) + 0.5) / stations
+    grid = (np.arange(stations) + 0.5) / stations + 1.37e-7  # never exactly through a corner
     sec = [_section(V, W, u, g) for g in grid]
     C = np.array([s[0] for s in sec])
     A = np.array([s[1] for s in sec])
