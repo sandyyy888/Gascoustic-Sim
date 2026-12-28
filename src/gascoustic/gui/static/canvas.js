@@ -376,7 +376,7 @@ export class Bench {
   }
 
   // --- notes on the drawing -----------------------------------------------------------------------------------------------------------------
-  addNote(x, y) { this.on.tool('select'); let i; this.doc.edit('Add note', (m) => { m.comments.push({ at: [round(x), round(y)], text: 'Note' }); i = m.comments.length - 1; }); this.drawMid(); this.select([`note:${i}`]); this.editNote(i); }
+  addNote(x, y) { this.on.tool('select'); let i; this.doc.edit('Add note', (m) => { m.comments.push({ at: [round(x), round(y)], text: 'Note' }); i = m.comments.length - 1; }); this.drawMid(); this.select([`note:${i}`]); setTimeout(() => this.editNote(i), 0); } // after the click, which would take the focus back
   editNote(i) {
     const c = this.doc.model.comments[i], [x, y] = this.screen(...c.at), t = document.createElement('textarea'), k = this.view.k; t.className = 'note-edit'; t.value = c.text; t.style.left = `${x}px`; t.style.top = `${y}px`; t.style.fontSize = `${Math.max(12, 14 * k)}px`; t.rows = Math.max(2, c.text.split('\n').length); this.root.append(t); t.focus(); t.select();
     const done = (ok) => { if (!t.isConnected) return; const v = t.value.trim(); t.remove(); if (ok && v !== c.text) this.doc.edit(v ? 'Edit note' : 'Remove note', (m) => { if (v) m.comments[i].text = v; else m.comments.splice(i, 1); }, { drawing: true }); this.top.focus(); }; t.onblur = () => done(true); t.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') done(false); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) done(true); };
