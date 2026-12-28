@@ -19,22 +19,26 @@ and the sound change because the gas behaves differently.
 
 ## Install
 
-You need [Python](https://www.python.org/downloads/) 3.10 or newer (on Windows tick *Add python.exe to
-PATH* in its installer). In a terminal, inside this folder:
+You need [Python](https://www.python.org/downloads/) 3.10 or newer. In a terminal, inside this folder:
 
+Windows
 ```
 python -m venv .venv
-.venv\Scripts\activate            (Windows)
-source .venv/bin/activate         (macOS, Linux)
-pip install .
-gascoustic
+.venv\Scripts\pip install .
+.venv\Scripts\gascoustic
+```
+macOS, Linux
+```
+python3 -m venv .venv
+.venv/bin/pip install .
+.venv/bin/gascoustic
 ```
 
 The first start compiles the solver for your processor, which takes up to a minute or two on a slow
 laptop. After that it starts in seconds. The window opens in Edge or Chrome and talks only to your own
 computer.
 
-For the graphics card (2D only): `pip install ".[gpu]"`. Integrated graphics work too.
+For the graphics card (2D only) install with `pip install ".[gpu]"`. Integrated graphics work too.
 
 ## First steps
 
@@ -48,6 +52,8 @@ For the graphics card (2D only): `pip install ".[gpu]"`. Integrated graphics wor
 5. Click the name at the top left for the other engines, the flute and the 2D experiments.
 
 ## Without the window
+
+Write `.venv\Scripts\gascoustic` (or `.venv/bin/gascoustic`) unless the environment is activated.
 
 ```
 gascoustic render v8_crossplane --rpm 1500:6000 --seconds 8 -o out     # WAV and CSV of a pull
