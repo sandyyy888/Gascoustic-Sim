@@ -125,7 +125,7 @@ def read_table(source) -> tuple[list[str], np.ndarray]:
         raise ConfigError("the file is empty")
     body = lines[len(lines) // 2:][:20]
     sep = next((s for s in ("\t", ";") if all(s in ln for ln in body)), None)
-    comma = sep is not None and any(re.search(r"\d,\d", ln) for ln in body) and not any(re.search(r"\d\.\d", ln) for ln in body)
+    comma = sep is not None and any(re.search(r"\d,\d", ln) for ln in lines) and not any(re.search(r"\d\.\d", ln) for ln in body)
     if sep is None:
         sep = "," if all("," in ln for ln in body) else None
 
