@@ -16,7 +16,9 @@ from ..field2d.sim import PROBE_QUANTITIES, VIEWS, FieldSim
 from ..units import ConfigError
 
 FRAME = 1 / 24  # wall time between pictures
-SHOWN = 0.025  # the strips show at most this much of the recording
+CHUNK = 0.006  # seconds of work between two deliveries of fresh probe data to the graphs
+SHOWN = 0.025  # the graphs show at most this much of the recording
+GRAPH_RATE = 200_000.0  # samples per simulated second in the graphs
 UNIT = {"sound": "Pa", "pressure": "Pa", "velocity": "m/s", "velocity_x": "m/s", "velocity_y": "m/s", "temperature": "K", "density": "kg/m³"}
 
 
@@ -110,8 +112,10 @@ class FieldLive:
         self.range = None
         self.loop, self.loop_note, self.pos = None, "", 0
         self.t0, self.sent = None, 0.0
-        self.next_strips = self.next_loop = self.next_status = self.last_frame = 0.0
-        self.head, self.traces = [], []
+        self.next_loop = 0.0
+        self.sent_n = 0  # samples of the graphs' uniform time grid already streamed
+        if live is not None:
+            live.gen += 1
 
     def advance(self):
         s = self.sim
@@ -129,8 +133,9 @@ class FieldLive:
         while True:
             a = time.perf_counter()
             self.advance()
+            self.stream(live)
             b = time.perf_counter()
-            self.chunk = int(min(max(self.chunk * min(max(FRAME / 3 / max(b - a, 1e-6), 0.5), 2.0), 1), 64))
+            self.chunk = int(min(max(self.chunk * min(max(CHUNK / max(b - a, 1e-6), 0.5), 2.0), 1), 64))
             if b - start > 0.85 * FRAME or self.sim.t >= self.limit:
                 break
         self.speed = [0.9 * self.speed[0] + self.sim.t - sim0, 0.9 * self.speed[1] + b - start]
@@ -152,45 +157,51 @@ class FieldLive:
         a = 0 if last is None or r.n == 0 else int(np.searchsorted(r.t[: r.n], r.t[r.n - 1] - last))
         return r.t[a:r.n], self.sim.probe_series(r.u[a:r.n, None], 0, p["quantity"])
 
-    def frame(self, live, strips=False):
-        s, now = self.sim, time.monotonic()
+    def frame(self, live):
+        s = self.sim
         a, (div, unit, title) = s.image()
         self.range = auto_range(a, div, self.range, s.view)
         idx = to_index(a, *self.range)
         k = max(1, math.ceil(math.sqrt(idx.size / 900_000)))
         idx = idx[::k, ::k]
-        if strips or now >= self.next_strips:
-            self.next_strips = now + 0.12
-            self._strips()
         raw = idx.tobytes()
         head = {"w": idx.shape[1], "h": idx.shape[0], "view": s.view, "unit": unit, "title": title, "lo": self.range[0], "hi": self.range[1],
-                "t": s.t, "engine": False, "rate": 1.0, "crank": [], "slow": self.speed[1] / max(self.speed[0], 1e-30), "probes": self.head,
-                "trace": len(self.traces[0]) if self.traces else 0, "span": self.span if self.traces else [0, 1]}
+                "t": s.t, "slow": self.speed[1] / max(self.speed[0], 1e-30)}
         from .live import MSG_FIELD, packed
 
-        live.send(packed(MSG_FIELD, head, np.frombuffer(raw + bytes(-len(raw) % 4), np.uint8), *self.traces))
+        live.send(packed(MSG_FIELD, head, np.frombuffer(raw + bytes(-len(raw) % 4), np.uint8)))
 
-    def _strips(self):
-        self.head, self.traces = [], []
-        end = self.sim.t
-        begin = max(0.0, end - SHOWN)
-        grid = np.linspace(begin, max(end, begin + 1e-9), 800)
-        for p in self.sim.probes:
-            t, y = self.series(p, SHOWN)
-            if len(t) < 2:
-                v = float(self.sim.probe_series(np.zeros((1, 1, 5)), 0, p["quantity"])[0])
-                g = np.full(800, v)
+    def stream(self, live, again=False):
+        """New samples of every probe for the graphs, on a uniform time grid. After a change of the
+        probes (`again`) the visible part of the recording is sent once more."""
+        from .live import MSG_STREAM, packed
+
+        s = self.sim
+        end = int(s.t * GRAPH_RATE)
+        if again:
+            live.gen += 1
+            self.sent_n = max(0, end - int(SHOWN * GRAPH_RATE))
+        n = end - self.sent_n
+        if n < 1:
+            return
+        grid = (self.sent_n + 1 + np.arange(n)) / GRAPH_RATE
+        parts, raw = [], np.zeros(n)
+        for p in s.probes:
+            r = self.rec[p["id"]]
+            if r.n < 2:
+                y = np.full(n, np.nan)
             else:
-                k = max(1, len(t) // 6000)
-                g = np.interp(grid, t[::k], y[::k])
-                g[grid < t[0]] = np.nan  # the probe was placed later
-            ok = g[np.isfinite(g)]
-            self.head.append({"id": p["id"], "min": float(ok.min()), "max": float(ok.max()), "mean": float(ok.mean()), "rms": float(ok.std())})
-            self.traces.append(g.astype("<f4"))
-        self.span = [begin * 1e3, end * 1e3]
+                a = max(int(np.searchsorted(r.t[: r.n], grid[0])) - 1, 0)
+                y = np.interp(grid, r.t[a:r.n], s.probe_series(r.u[a:r.n, None], 0, p["quantity"]), left=np.nan)
+            parts.append(y.astype("<f4"))
+            if live.listen == ("probe", p["id"]):
+                raw = np.nan_to_num(y)
+        live.send(packed(MSG_STREAM, {"na": 0, "n": n, "rate": GRAPH_RATE, "gen": live.gen, "t": s.t, "field": 1, "ids": [p["id"] for p in s.probes], "np": len(parts)},
+                         raw.astype("<f4"), *parts))
+        self.sent_n = end
 
     def sound(self, live):
-        from .live import AUDIO_RATE, MSG_AUDIO, packed, spectrum_message
+        from .live import AUDIO_RATE, MSG_AUDIO, packed
 
         now = time.monotonic()
         p = next((q for q in self.sim.probes if live.listen == ("probe", q["id"])), None)
@@ -206,7 +217,6 @@ class FieldLive:
                     if note != self.loop_note:
                         self.loop_note = note
                         live.send({"type": "field", "sound": note})
-                    live.send(spectrum_message(x[-AUDIO_RATE // 10:], AUDIO_RATE, pad=8192))
             else:
                 self.loop = None
         if self.t0 is None:
@@ -233,7 +243,7 @@ class FieldLive:
                              "strokes": len(s.strokes)}})
         self.probes_changed(live, save=False)
         live._controls()
-        self.frame(live, strips=True)
+        self.frame(live)
         live.send({"type": "ready"})
 
     def controls(self):
@@ -263,7 +273,9 @@ class FieldLive:
         if save:
             live.save("probes", [f"{{id: {json.dumps(p['id'])}, at: [{p['x'] * 1e3:.2f} mm, {p['y'] * 1e3:.2f} mm], quantity: {p['quantity']}, "
                                  f"label: {json.dumps(p['label'], ensure_ascii=False)}}}" for p in s.probes])
-            self.frame(live, strips=True)
+        self.stream(live, again=True)
+        if save:
+            self.frame(live)
 
     def _label(self, x, y):
         return f"{x * 1e3:.0f}, {y * 1e3:.0f} mm"

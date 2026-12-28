@@ -1,5 +1,7 @@
-"""The simulation thread behind the GUI: runs a session in real time, streams sound, and takes
-stroboscopic captures of complete cycles for the slow-motion view."""
+"""The simulation thread behind the GUI: runs a session in real time and streams every sample of
+every probe, together with the sound, in small blocks (200 per second), so that the graphs can show
+new data in every picture. Now and then it also captures a complete cycle for the coloured machine view.
+"""
 from __future__ import annotations
 
 import json
@@ -12,7 +14,7 @@ import traceback
 
 import numpy as np
 
-from ..audio.signal import Resampler, spl, spl_a
+from ..audio.signal import Resampler
 from ..config import ConfigError, Project, load, parse_text, preset_names, probe_line, read_text, replace_block
 from ..net import layout as L
 from ..net.simulation import SimulationError
@@ -21,8 +23,10 @@ from .arrange import arrange
 
 AUDIO_RATE = 48000
 RATES = (12000, 14000, 16000, 18000, 20000, 22000, 24000, 26000, 28000, 32000, 36000, 40000, 44000, 48000, 64000, 96000)
-MSG_AUDIO, MSG_CAPTURE, MSG_SPECTRUM, MSG_FIELD = 1, 2, 3, 4
-SPEC_F = np.geomspace(20, 16000, 261)
+MSG_AUDIO, MSG_CAPTURE, MSG_FIELD, MSG_STREAM = 1, 2, 4, 5
+BLOCK = 0.005  # simulated seconds per message: 200 fresh sets of data per second
+MAP_EVERY = 1.0  # seconds between captures for the machine view
+FIGURES = ("rpm", "torque", "power", "ve", "pmax", "bmep", "spark", "bsfc", "misfires", "knock")
 
 
 def packed(kind, header: dict, *arrays):
@@ -32,19 +36,17 @@ def packed(kind, header: dict, *arrays):
     return struct.pack("<II", kind, len(h)) + h + b"".join(np.ascontiguousarray(a).tobytes() for a in arrays)
 
 
-def spectrum_message(x, fs, pad=0):
-    """Level against frequency on a logarithmic grid, plus the overall levels."""
-    x = x - x.mean()
-    w = np.hanning(x.size)
-    n = max(x.size, pad)
-    X = np.abs(np.fft.rfft(x * w, n)) * 2 / w.sum() / math.sqrt(2)
-    f = np.fft.rfftfreq(n, 1 / fs)
-    i = np.clip(np.searchsorted(f, SPEC_F), 0, len(X) - 1)
-    out = np.array([X[a:max(b, a + 1)].max() for a, b in zip(i[:-1], i[1:])])
-    db = 20 * np.log10(np.maximum(out, 1e-9) / 2e-5)
-    db[SPEC_F[:-1] > fs / 2] = -200
-    return packed(MSG_SPECTRUM, {"n": int(db.size), "f0": 20.0, "f1": 16000.0, "spl": float(spl(x)), "dba": float(spl_a(x, fs)),
-                                 "peak": float(np.abs(x).max())}, db.astype("<f4"))
+class Zero:
+    """Removes the slowly varying mean of a pressure, so that a stream of short blocks shows sound."""
+
+    def __init__(self):
+        self.m = None
+
+    def __call__(self, y, rate):
+        new = float(y.mean())
+        old = new if self.m is None else self.m
+        self.m = old + (1 - math.exp(-y.size / rate / 0.3)) * (new - old)
+        return y - np.linspace(old, self.m, y.size)
 
 
 class AutoLevel:
@@ -77,7 +79,8 @@ class Live(threading.Thread):
         self.lead = 0.22
         self.quit = False
         self.job = None
-        self.last_capture = None
+        self.last_capture = self.cap = None
+        self.gen = 0  # changes whenever the signals in the stream change their meaning
         self.clients = 0
 
     # --- commands from the browser --------------------------------------------------------------
@@ -218,9 +221,10 @@ class Live(threading.Thread):
         self.t0 = None
         self.sent = 0.0
         self.work = [0.0, 1e-9]
-        self.recent = np.zeros(0)
-        self.last_capture = None
-        self.next_capture = self.next_status = self.next_spectrum = 0.0
+        self.gen += 1
+        self.zero, self.zeros = Zero(), {}
+        self.last_capture = self.cap = None
+        self.next_capture = self.next_status = 0.0
         self.slow_since = None
 
     def do_set(self, name, value):
@@ -246,8 +250,7 @@ class Live(threading.Thread):
 
     def do_listen(self, kind, id):
         self.listen = (kind, id)
-        self.level = AutoLevel()
-        self.recent = np.zeros(0)
+        self.level, self.zero = AutoLevel(), Zero()
         self.send({"type": "listen", "kind": kind, "id": id})
 
     def do_window(self, ms):
@@ -312,8 +315,8 @@ class Live(threading.Thread):
     def _probes_changed(self):
         self.session.sim.set_probes()
         self.save("probes", [probe_line(p) for p in self.session.net.probes])
+        self.gen += 1
         self.send({"type": "probes", "items": self._probe_items()})
-        self.next_capture = 0.0
 
     def _probe_items(self):
         return [{"id": p["id"], "pipe": p["pipe"], "x": p["x"], "node": p["node"], "quantity": p["kind"], "label": p["label"],
@@ -436,89 +439,110 @@ class Live(threading.Thread):
             self.t0, self.sent = now, 0.0
         ahead = self.sent - (now - self.t0)
         if ahead > self.lead:
-            time.sleep(min(ahead - self.lead, 0.02))
+            time.sleep(min(ahead - self.lead, 0.004))
             return
         if ahead < -0.5:  # too slow for a long time: do not try to catch up
             self.t0, self.sent = now, 0.0
         t = time.perf_counter()
-        if now >= self.next_capture:
-            block = self._capture()
-            self.next_capture = now + 0.6
-        else:
-            block = s.run(0.02)
+        block = self._capture(now)
         el = time.perf_counter() - t
-        secs = len(block.t) / s.rate
-        self.work[0] = 0.95 * self.work[0] + el
-        self.work[1] = 0.95 * self.work[1] + secs
-        self.sent += secs
-        x = self._listened(block)
-        self.recent = np.concatenate([self.recent, x])[-int(0.35 * s.rate):]
-        y = self.level(self.resample(x - (x.mean() if self.listen[0] == "probe" else 0.0))[0])
-        self.send(packed(MSG_AUDIO, {"n": int(y.size)}, y.astype("<f4")))
-        if now >= self.next_spectrum:
-            self.next_spectrum = now + 0.12
-            self._spectrum()
+        n = len(block.t)
+        self.work[0] = 0.99 * self.work[0] + el
+        self.work[1] = 0.99 * self.work[1] + n / s.rate
+        self.sent += n / s.rate
+        self._stream(block)
         if now >= self.next_status:
             self.next_status = now + 0.25
             self._status()
 
+    def _stream(self, block):
+        """Everything the graphs and the loudspeaker need from one block."""
+        s, x = self.session, self._listened(block)
+        raw = self.zero(x, s.rate)
+        y = self.level(self.resample(raw)[0]).astype("<f4")
+        D = max(1, math.ceil(s.rate / 50000))  # the graphs never need more than 50,000 samples per second
+        n = len(x) // D * D
+
+        def thin(a):
+            return (a if D == 1 else a[:n].reshape(-1, D).mean(1)).astype("<f4")
+
+        head = {"na": int(y.size), "n": n // D, "rate": s.rate / D, "gen": self.gen, "t": round(float(block.t[-1]), 4),
+                "ids": [p["id"] for p in s.net.probes], "np": len(s.net.probes)}
+        parts = [y, thin(raw)]
+        e = s.engine()
+        if e:
+            period = float(s.net.meta["period"])
+            head |= {"angle": 1, "period": period, "v": [None if not math.isfinite(e[k]) else float(f"{e[k]:.6g}") for k in FIGURES]}
+            angle = ((block.crank[:n:D, 0] - s.net.meta["phases"][0]) % period).astype("<f4")
+            angle[angle >= period] = 0.0  # 719.99999 is 720 in single precision
+            parts.append(angle)
+        for p in s.net.probes:
+            if p["kind"] == "sound":
+                v = self.zeros.setdefault(p["id"], Zero())(block.probes[p["id"]][:, 0], s.rate)
+            else:
+                v = s.probe_signal(block, p["id"])[0]
+            parts.append(thin(v))
+        self.send(packed(MSG_STREAM, head, *parts))
+
     def _listened(self, block):
         kind, id = self.listen
         if kind == "probe" and id in block.probes:
-            return self.session.probe_signal(block, id)[0]
+            k = next(p["kind"] for p in self.session.net.probes if p["id"] == id)
+            return self.session.probe_signal(block, id, "pressure" if k == "sound" else k)[0]
         if len(self.session.mics) == 0:
             pr = next(iter(block.probes), None)
             return block.probes[pr][:, 0] - self.session.net.p if pr else np.zeros(len(block.t))
         i = id if isinstance(id, int) else next((k for k, m in enumerate(self.session.mics) if m.id == id), 0)
         return block.mics[min(i, len(self.session.mics) - 1)]
 
-    def _capture(self):
+    def _capture(self, now):
+        """The next block. While a cycle is being captured for the machine view it also stores
+        snapshots; the capture is spread over many blocks so that the stream never stumbles."""
         s = self.session
-        engine = len(s.sim.model.cyl_i) > 0
-        if engine:
-            n = int(s.rate * 60 * s.net.meta["nrev"] / max(s.sim.rpm, 60.0))
-        else:
-            n = int(s.rate * self.window)
-        n = min(max(n, 32), int(0.5 * s.rate))
-        every = max(1, round(n / 150))
-        block = s.capture(n, every)
-        cells, nodes = block.snaps
-        probes, traces = [], []
-        step = max(1, n // 900)
-        for p in s.net.probes:
-            y, u = s.probe_signal(block, p["id"])
-            if p["kind"] == "sound":
-                y = y - y.mean()
-            probes.append({"id": p["id"], "min": float(y.min()), "max": float(y.max()), "mean": float(y.mean()),
-                           "rms": float(np.sqrt(np.mean((y - y.mean()) ** 2)))})
-            traces.append(y[::step].astype("<f4"))
-        # 16-bit quantised fields keep a capture well below a megabyte
+        frames = max(int(round(BLOCK * s.rate)), 1)
+        if self.cap is None and now >= self.next_capture:
+            if len(s.sim.model.cyl_i) > 0:
+                n = int(s.rate * 60 * s.net.meta["nrev"] / max(s.sim.rpm, 60.0))
+            else:
+                n = int(s.rate * self.window)
+            n = min(max(n, 32), int(0.5 * s.rate))
+            self.cap = {"n": n, "every": max(1, round(n / 90)), "got": 0, "cells": [], "nodes": [], "crank": []}
+            self.next_capture = now + MAP_EVERY
+        c = self.cap
+        if c is None:
+            return s.run(frames / s.rate)
+        frames = max(1, round(frames / c["every"])) * c["every"]
+        block = s.capture(frames, c["every"])
+        c["cells"].append(block.snaps[0])
+        c["nodes"].append(block.snaps[1])
+        c["crank"].append(block.crank[:: c["every"], 0])
+        c["got"] += frames
+        if c["got"] >= c["n"]:
+            self.cap = None
+            self._send_capture(c)
+        return block
+
+    def _send_capture(self, c):
+        s = self.session
+        k = max(1, round(c["n"] / c["every"]))
+        cells, nodes, crank = (np.concatenate(c[q])[:k] for q in ("cells", "nodes", "crank"))
+        # 16-bit quantised fields keep a capture small
         lo = cells.min(axis=(0, 2)).astype(float)
         hi = np.maximum(cells.max(axis=(0, 2)).astype(float), lo + 1e-6 * (1 + np.abs(lo)))  # gas at rest has no range
         q = ((cells - lo[None, :, None]) / (hi - lo)[None, :, None] * 65535).astype("<u2")
-        head = {"engine": engine, "frames": n, "every": every, "rate": s.rate, "snaps": int(cells.shape[0]), "cells": int(cells.shape[2]),
-                "nodes": int(nodes.shape[2]), "lo": lo.tolist(), "hi": hi.tolist(), "probes": probes, "trace": len(traces[0]) if traces else 0,
-                "step": step, "crank": np.round(block.crank[::every, 0], 2).tolist() if engine else [], "rpm": s.sim.rpm, "t": s.sim.time}
+        engine = len(s.sim.model.cyl_i) > 0
+        head = {"engine": engine, "frames": k * c["every"], "every": c["every"], "rate": s.rate, "snaps": int(cells.shape[0]), "cells": int(cells.shape[2]),
+                "nodes": int(nodes.shape[2]), "lo": lo.tolist(), "hi": hi.tolist(), "crank": np.round(crank, 2).tolist() if engine else [], "rpm": s.sim.rpm, "t": s.sim.time}
         parts = [q]
         if q.size % 4:
             parts.append(np.zeros(4 - q.size % 4, "<u2"))
-        parts += [nodes.astype("<f4"), *traces]
-        self.last_capture = packed(MSG_CAPTURE, head, *parts)
+        self.last_capture = packed(MSG_CAPTURE, head, *parts, nodes.astype("<f4"))
         self.send(self.last_capture)
-        return block
-
-    def _spectrum(self):
-        if self.recent.size >= 1024:
-            self.send(spectrum_message(self.recent, self.session.rate))
 
     def _status(self):
         s = self.session
         speed = self.work[1] / max(self.work[0], 1e-9)
-        d = {"type": "status", "speed": speed, "rate": s.rate, "t": s.sim.time, "floors": float(s.sim.model.diag[0]), "engine": None}
-        e = s.engine()
-        if e:
-            d["engine"] = {k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in e.items()}
-        self.send(d)
+        self.send({"type": "status", "speed": speed, "rate": s.rate, "t": s.sim.time, "floors": float(s.sim.model.diag[0])})
         now = time.monotonic()
         if speed < 1.0:
             self.slow_since = self.slow_since or now

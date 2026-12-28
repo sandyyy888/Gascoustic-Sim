@@ -1,8 +1,14 @@
 """The local server and the simulation thread, driven the way the page does it."""
 import asyncio
 import json
+import shutil
 import struct
+import subprocess
+import time
+from pathlib import Path
 
+import numpy as np
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from gascoustic.gui.server import make_app
@@ -26,7 +32,7 @@ async def until(ws, want, seen=None):
         m = await ws.receive()
         if isinstance(m.data, bytes):
             kind, n = struct.unpack("<II", m.data[:8])
-            d = {"type": kind, "head": json.loads(m.data[8:8 + n]), "size": len(m.data)}
+            d = {"type": kind, "head": json.loads(m.data[8:8 + n]), "size": len(m.data), "data": m.data[8 + n:]}
         else:
             d = json.loads(m.data)
         if seen is not None:
@@ -51,9 +57,8 @@ def test_engine_session():
         send = lambda cmd, **kw: ws.send_str(json.dumps({"cmd": cmd, **kw}))  # noqa: E731
         p = await until(ws, lambda d: d["type"] == "project")
         assert p["kind"] == "engine" and p["pipes"] and p["mics"]
-        assert (await until(ws, lambda d: d["type"] == 1))["head"]["n"] > 0  # sound
         cap = await until(ws, lambda d: d["type"] == 2)
-        assert cap["head"]["snaps"] > 20 and len(cap["head"]["probes"]) == 4
+        assert cap["head"]["snaps"] > 20
         await send("probe_add", pipe="exhaust1", x=0.2, quantity="mach")
         text = await until(ws, lambda d: d["type"] == "text")
         assert 'pipe: "exhaust1", x: 200.0 mm, quantity: mach' in text["text"]
@@ -68,6 +73,39 @@ def test_engine_session():
         await until(ws, lambda d: d["type"] == "job" and d["state"] == "done")
 
     with_client("single_450", story)
+
+
+def test_stream_is_complete_and_fast():
+    """The graphs get every sample of every probe, at least 120 times per second, without gaps."""
+    async def story(client, port):
+        ws = await client.ws_connect("/ws")
+        first = await until(ws, lambda d: d["type"] == 5)
+        assert first["head"]["np"] == 4 and first["head"]["angle"] == 1 and first["head"]["period"] == 720
+        t0, blocks = time.monotonic(), []
+        while time.monotonic() - t0 < 2.0:
+            blocks.append(await until(ws, lambda d: d["type"] == 5))
+        h = [b["head"] for b in blocks]
+        assert len(h) / 2.0 > 120  # sets of fresh data per second
+        t = np.array([x["t"] for x in h])
+        n = np.array([x["n"] for x in h])
+        assert np.all(np.abs(np.diff(t) * h[0]["rate"] - n[1:]) < 3)  # no sample is missing (times are rounded to 0.1 ms)
+        audio = sum(x["na"] for x in h)
+        assert abs(audio / 48000 - n.sum() / h[0]["rate"]) < 0.002  # sound and graphs cover the same time
+        angle = np.concatenate([np.frombuffer(b["data"], "<f4")[x["na"] + x["n"]:][:x["n"]] for b, x in zip(blocks, h)])
+        step = np.diff(angle) % 720
+        assert 0 <= angle.min() and angle.max() < 720 and step.min() > 0 and step.max() < 2 * step.mean()
+        p = np.concatenate([np.frombuffer(b["data"], "<f4")[x["na"] + 2 * x["n"]:][:x["n"]] for b, x in zip(blocks, h)])
+        assert p.max() > 20e5 and angle[p.argmax()] < 60  # cylinder 1 peaks shortly after its top dead centre
+
+    with_client("single_450", story)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_graph_engine():
+    """The part that draws the graphs, tested without a browser."""
+    js = Path(__file__).with_name("js") / "scopes.test.mjs"
+    r = subprocess.run(["node", "--test", str(js)], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout[-3000:]
 
 
 def test_page_opened_during_a_pause():
@@ -92,6 +130,8 @@ def test_field_session():
         assert p["kind"] == "field" and f["nx"] * f["ny"] > 1000
         pic = await until(ws, lambda d: d["type"] == 4)
         assert pic["size"] > f["nx"] * f["ny"]
+        data = await until(ws, lambda d: d["type"] == 5)
+        assert data["head"]["field"] == 1 and data["head"]["np"] == len(data["head"]["ids"]) > 0
         await send("field", op="view", value="schlieren")
         assert (await until(ws, lambda d: d["type"] == 4 and d["head"]["view"] == "schlieren"))
         await send("field", op="wall", points=[[0.3, -0.02], [0.3, 0.02]], width=0.004, solid=True, begin=True)
