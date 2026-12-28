@@ -38,6 +38,7 @@ class GpuBackend:
     def __init__(self, s, allow_software=False):
         import wgpu
 
+        raise RuntimeError("the graphics version is being rebuilt")
         self.s, self.w = s, wgpu
         adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
         if adapter is None:
