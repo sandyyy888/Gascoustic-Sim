@@ -48,10 +48,10 @@ async def guard(request, handler):
 
 
 async def websocket(request):
-    ws = web.WebSocketResponse(max_msg_size=4 << 20, heartbeat=20)
+    ws = web.WebSocketResponse(max_msg_size=4 << 20, heartbeat=20, compress=False)  # same computer: packing only costs time
     await ws.prepare(request)
     app = request.app
-    q: asyncio.Queue = asyncio.Queue(maxsize=400)
+    q: asyncio.Queue = asyncio.Queue(maxsize=800)
     app[CLIENTS].add(q)
     live = app[LIVE]
     live.clients = len(app[CLIENTS])

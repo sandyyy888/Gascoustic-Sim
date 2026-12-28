@@ -1,7 +1,8 @@
 import { FONT, PROBE_LIGHT, QUANTITY, num } from './palette.js';
 import { FieldView } from './field.js';
 import { Stage } from './stage.js';
-import { Spectrum, Strips, drawSweep } from './strips.js';
+import { Scopes } from './scopes.js';
+import { drawSweep } from './strips.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -15,13 +16,14 @@ const stage = new Stage($('stage'), $('legend'), $('tip'), {
   moveProbe: (id, pipe, x) => send('probe_move', { id, pipe, x }),
   toggleHole: (c) => { const v = (state.controls[c] ?? 0) > 0.5 ? 0 : 1; setControl(c, v); },
 });
-const strips = new Strips($('strips'), {
+const scopes = new Scopes($('strips'), document.querySelector('.spectrum'), {
   quantity: (id, quantity) => send('probe_quantity', { id, quantity }),
   listen: (id) => send('listen', state.listen[0] === 'probe' && state.listen[1] === id ? { kind: 'mic', id: 0 } : { kind: 'probe', id }),
   remove: (id) => send('probe_remove', { id }),
-  scrub: (f, on) => { state.scrub = on; if (f != null) stage.phase = (((f - (strips.shift || 0)) % 1) + 1) % 1; },
+  scrub: (f, on) => { state.scrub = on; if (f != null) stage.phase = (((f - (state.shift || 0)) % 1) + 1) % 1; },
+  rate: showRate,
+  values: (v, level) => { showLevel(level); if (v) showFigures(v); },
 });
-const spectrum = new Spectrum($('spectrum'), $('spec-read'));
 let field = null; // the 2D view, made when first needed
 
 // --- connection -------------------------------------------------------------------------------
@@ -36,22 +38,16 @@ function connect() {
 function onBinary(buf) {
   const v = new DataView(buf), type = v.getUint32(0, true), hl = v.getUint32(4, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl)));
   let o = 8 + hl;
-  if (type === 1) { if (state.player) { const x = new Float32Array(buf, o, head.n).slice(); state.player.port.postMessage(x, [x.buffer]); } }
+  if (type === 5) { // the stream: sound for the loudspeaker, everything else for the graphs
+    if (state.player && state.sound && head.na) { const x = new Float32Array(buf, o, head.na).slice(); state.player.port.postMessage(x, [x.buffer]); }
+    scopes.data(buf);
+  } else if (type === 1) { if (state.player) { const x = new Float32Array(buf, o, head.n).slice(); state.player.port.postMessage(x, [x.buffer]); } }
   else if (type === 2) {
     const n = head.snaps * 4 * head.cells; head.data = new Uint16Array(buf, o, n); o += 2 * n; o += (n % 4 ? 4 - (n % 4) : 0) * 2;
-    head.nodeData = new Float32Array(buf, o, head.snaps * 4 * head.nodes); o += head.nodeData.byteLength;
-    head.traces = head.probes.map(() => { const t = new Float32Array(buf, o, head.trace); o += t.byteLength; return t; });
-    stage.setCapture(head); strips.setCapture(head);
-  } else if (type === 3) {
-    head.db = new Float32Array(buf, o, head.n); state.level = head; showLevel();
-    const m = state.project?.meta, per = m?.period, rpm = state.controls.__rpm;
-    const shots = m?.rotors ? m.rotors : (m?.cylinders * 360) / (per || 720); spectrum.set(head, state.project?.kind === 'engine' && rpm ? (rpm / 60) * shots : 0);
-  } else if (type === 4) {
-    if (!field?.active) return;
-    let k = o + head.w * head.h; k += (4 - (k % 4)) % 4;
-    head.traces = head.probes.map(() => { const t = new Float32Array(buf, k, head.trace); k += t.byteLength; return t; });
-    head.frames = 1; field.frame(head, buf, o); strips.setCapture(head);
-  }
+    head.nodeData = new Float32Array(buf, o, head.snaps * 4 * head.nodes);
+    if (!stage.project) return;
+    stage.setCapture(head); touched = true; const m = state.project.meta, per = m.period || 720; state.shift = head.engine ? ((((head.crank[0] - (m.phases?.[0] || 0)) % per) + per) % per) / per : 0;
+  } else if (type === 4 && field?.active) field.frame(head, buf, o);
 }
 
 function onJson(m) {
@@ -62,10 +58,10 @@ function onJson(m) {
     project: () => openProject(m),
     text: () => { state.project.text = m.text; $('yaml').value = m.text; },
     hint: () => toast(m.text),
-    probes: () => { stage.probes = m.items; if (field) field.probes = m.items; strips.gases = state.project.gases; strips.setProbes(m.items, state.project.quantities, state.listen); fillListen(); },
+    probes: () => { stage.probes = m.items; if (field) field.probes = m.items; scopes.gases = state.project.gases; scopes.setProbes(m.items, state.project.quantities, state.listen); fillListen(); },
     controls: () => showControls(m),
-    listen: () => { state.listen = [m.kind, m.id]; strips.setListen(state.listen); fillListen(); state.player?.port.postMessage('flush'); },
-    paused: () => { state.paused = m.value; $('btn-pause').setAttribute('aria-pressed', m.value); $('btn-pause').textContent = m.value ? 'Continue' : 'Pause'; $('speed').textContent = m.value ? 'paused' : ''; },
+    listen: () => { state.listen = [m.kind, m.id]; scopes.setListen(state.listen); fillListen(); state.player?.port.postMessage('flush'); },
+    paused: () => { state.paused = m.value; scopes.pause(m.value); $('btn-pause').setAttribute('aria-pressed', m.value); $('btn-pause').textContent = m.value ? 'Continue' : 'Pause'; $('speed').textContent = m.value ? 'paused' : ''; },
     status: () => showStatus(m),
     error: () => { $('busy').hidden = true; if (state.applying) { $('edit-error').textContent = m.text; state.applying = false; } else toast(m.text); },
     job: () => showJob(m),
@@ -84,13 +80,13 @@ function openProject(p) {
   const isField = p.kind === 'field', engine = p.kind === 'engine';
   document.body.dataset.kind = p.kind;
   for (const id of ['colour-by', 'strobe-box', 'btn-freeze', 'stage-hint']) $(id).hidden = isField;
-  $('field-tools').hidden = !isField; strips.cap = null; $('level').replaceChildren(); $('speed').textContent = ''; spectrum.clear();
+  $('field-tools').hidden = !isField; $('level').replaceChildren(); $('speed').textContent = ''; scopes.clear(); scopes.setMode(isField ? 'field' : engine ? 'crank' : 'time');
   if (isField) { field ||= new FieldView($('stage'), $('legend'), $('field-tools'), $('tip'), send, probeMenu); stage.project = null; stage.cap = null; field.open(p); }
-  else { field?.close(); stage.setProject(p); stage.colourReady = false; strips.period = p.meta.period; strips.phase0 = p.meta.phases?.[0] || 0; }
+  else { field?.close(); stage.setProject(p); stage.colourReady = false; }
   if (fresh) { state.sweeps = []; $('sweep-table').replaceChildren(); }
   const d = $('detail'); d.replaceChildren(new Option(`Auto (${p.rate / 1000} kHz)`, 'auto'), ...[16, 24, 32, 48, 64, 96].map((k) => new Option(`${k} kHz grid`, k * 1000))); d.value = p.detail; d.parentElement.hidden = isField;
   showNotes(p); showActions(p); fillListen();
-  $('figures').hidden = !engine;
+  $('figures').hidden = !engine; figs = null;
   if (engine) { $('rec-a').value = Math.max(1000, p.meta.idle); $('rec-b').value = p.meta.redline; $('sw-a').value = Math.max(1000, Math.ceil(p.meta.idle / 500) * 500); $('sw-b').value = p.meta.redline; $('sw-s').value = p.meta.redline > 9000 ? 1000 : 500; }
   for (const e of document.querySelectorAll('.engine-only')) e.hidden = !engine;
 }
@@ -105,7 +101,6 @@ function fillListen() {
   s.value = `${state.listen[0]}|${state.listen[1]}`;
   if (!s.value && s.options.length) s.selectedIndex = 0;
   const i = (stage.probes || []).findIndex((q) => q.id === state.listen[1]);
-  spectrum.colour = state.listen[0] === 'probe' && i >= 0 ? PROBE_LIGHT[i] || '#545c5e' : '#16191a';
   $('spec-title').textContent = state.listen[0] === 'probe' ? `Spectrum at probe ${i + 1}` : 'Spectrum at the microphone';
 }
 
@@ -173,25 +168,42 @@ function showNotes(p) {
   box.append(keys, row);
 }
 
+// --- how smooth is it? ---------------------------------------------------------------------------------
+const screenRate = { n: 0, t: 0, hz: 60 };
+function showRate(m) { // pictures per second of the graphs, against what the screen can show
+  const now = performance.now(), hz = (screenRate.n * 1000) / Math.max(now - screenRate.t, 1), box = $('fps'); if (screenRate.t && now - screenRate.t < 2000) screenRate.hz = hz; screenRate.n = 0; screenRate.t = now;
+  if (m.idle) { say(box, 'paused'); return; }
+  say(box, `graphs ${Math.round(m.fps)} per s`); box.classList.toggle('slow', m.fps < 45);
+  box.title = `${Math.round(m.fps)} new pictures of the graphs per second, ${m.ms.toFixed(1)} ms of work each, from ${Math.round(m.data)} sets of fresh data per second. No window can show more pictures than the screen: yours takes about ${Math.round(Math.max(screenRate.hz, m.fps))} per second.${m.chip ? '' : ' Drawn without a graphics chip.'}`;
+}
+
 // --- figures ----------------------------------------------------------------------------------------
 function showStatus(m) {
-  const e = m.engine;
   $('speed').textContent = state.paused ? 'paused' : state.project?.kind === 'field' ? '' : m.speed >= 1 ? `${m.speed.toFixed(1)}× real time` : `${Math.round(m.speed * 100)} % of real time`;
-  if (!e) return;
-  state.controls.__rpm = e.rpm;
-  const row = (label, v, u = '') => el('div', {}, el('dt', { textContent: label }), el('dd', {}, v, u ? ' ' : '', el('small', { textContent: u })));
-  const dl = el('dl', { className: 'figs' }, row('Engine speed', num(Math.round(e.rpm)), 'rpm'), row('Torque', num(e.torque), 'Nm'), row('Power', num(e.power / 1000), 'kW'), row('Volumetric efficiency', num(e.ve * 100), '%'),
-    row('Peak pressure', num(e.pmax / 1e5), 'bar'), row('Mean effective pressure', num(e.bmep / 1e5), 'bar'), row('Ignition', num(e.spark), '° before TDC'), row('Fuel per kWh', e.bsfc == null ? 'n/a' : num(Math.round(e.bsfc)), 'g'));
-  const out = [dl];
-  if (e.misfires) out.push(el('p', { className: 'warn', textContent: `${e.misfires} cylinder${e.misfires > 1 ? 's' : ''} misfiring` }));
-  if (e.knock >= 1) out.push(el('p', { className: 'warn', textContent: 'Knocking: the end gas ignites by itself' }));
-  if (m.floors > 0) out.push(el('p', { className: 'quiet', textContent: 'Some cells came close to a vacuum and were limited.' }));
-  $('figures').replaceChildren(...out);
+  if (figs) say(figs.vacuum, m.floors > 0 ? 'Some cells came close to a vacuum and were limited.' : '');
 }
-function showLevel() {
-  const l = state.level; if (!l) return;
-  const mic = state.listen[0] === 'mic';
-  $('level').replaceChildren(`${Math.round(mic ? l.dba : l.spl)} dB${mic ? '(A)' : ''}`, el('small', { textContent: mic ? 'at the microphone' : state.project?.kind === 'field' ? 'at the probe' : 'inside the pipe' }));
+// The figures are written with every picture, so the text nodes stay and only their content changes.
+let figs = null;
+const say = (node, t) => { if (node.last !== t) { node.last = t; node.textContent = t; } };
+function buildFigures() {
+  const row = (label, u) => { const n = el('span'), d = el('div', {}, el('dt', { textContent: label }), el('dd', {}, n, u ? ' ' : '', el('small', { textContent: u }))); return [n, d]; }, warn = (c) => el('p', { className: c });
+  const r = [row('Engine speed', 'rpm'), row('Torque', 'Nm'), row('Power', 'kW'), row('Volumetric efficiency', '%'), row('Peak pressure', 'bar'), row('Mean effective pressure', 'bar'), row('Ignition', '° before TDC'), row('Fuel per kWh', 'g')];
+  figs = { n: r.map((x) => x[0]), misfire: warn('warn'), knock: warn('warn'), vacuum: warn('quiet') };
+  $('figures').replaceChildren(el('dl', { className: 'figs' }, ...r.map((x) => x[1])), figs.misfire, figs.knock, figs.vacuum);
+}
+function showFigures(v) {
+  if (!figs) buildFigures();
+  const [rpm, torque, power, ve, pmax, bmep, spark, bsfc, misfires, knock] = v, n = figs.n, m = state.project?.meta; state.controls.__rpm = rpm;
+  say(n[0], num(Math.round(rpm))); say(n[1], num(torque)); say(n[2], num(power / 1000)); say(n[3], num(ve * 100)); say(n[4], num(pmax / 1e5)); say(n[5], num(bmep / 1e5)); say(n[6], num(spark)); say(n[7], bsfc == null ? 'n/a' : num(Math.round(bsfc)));
+  say(figs.misfire, misfires ? `${misfires} cylinder${misfires > 1 ? 's' : ''} misfiring` : ''); say(figs.knock, knock >= 1 ? 'Knocking: the end gas ignites by itself' : '');
+  if (m?.cylinders) scopes.firing((rpm / 60) * (m.rotors ? m.rotors : (m.cylinders * 360) / (m.period || 720)));
+}
+let levelText = null;
+function showLevel([dba, spl]) {
+  const mic = state.listen[0] === 'mic', v = mic ? dba : spl, box = $('level');
+  if (v !== v) return;
+  if (!box.firstChild) { levelText = el('span'); box.replaceChildren(levelText, el('small')); }
+  say(levelText, `${v.toFixed(1)} dB${mic ? '(A)' : ''}`); say(box.lastChild, mic ? 'at the microphone' : state.project?.kind === 'field' ? 'at the probe' : 'inside the pipe');
 }
 function showActions(p) {
   const box = $('actions'), isField = p.kind === 'field', rec = el('button', { textContent: isField ? 'Save recordings' : 'Record' }); box.replaceChildren(rec);
@@ -208,7 +220,7 @@ function probeMenu(h) {
   const p = state.project, where = h.field ? h.label : h.pipe ? `${h.pipe}, ${Math.round(h.x * 1000)} mm` : h.node, s = el('select');
   s.setAttribute('aria-label', 'Quantity');
   const skip = h.pipe || h.field ? [] : ['velocity', 'mach', 'mass_flow', 'total_pressure', 'dynamic_pressure', 'reynolds'];
-  for (const q of p.quantities) if (!skip.includes(q)) s.append(new Option(strips.name(q), q));
+  for (const q of p.quantities) if (!skip.includes(q)) s.append(new Option(scopes.name(q), q));
   const add = el('button', { className: 'primary', textContent: 'Add probe' }), no = el('button', { type: 'button', textContent: 'Cancel' });
   no.onclick = () => { m.hidden = true; };
   m.onsubmit = (e) => { e.preventDefault(); send('probe_add', h.field ? { x: h.x, y: h.y, quantity: s.value } : h.pipe ? { pipe: h.pipe, x: h.x, quantity: s.value } : { node: h.node, quantity: s.value }); m.hidden = true; };
@@ -294,22 +306,18 @@ document.addEventListener('keyup', (e) => { if (e.key === 'ArrowUp' && $('pedal'
 // slow motion: the slider runs from "one cycle in 30 s" to "one cycle in 0.5 s"
 const cycleTime = () => 30 * (0.5 / 30) ** (+$('strobe').value / 100);
 if (matchMedia('(prefers-reduced-motion: reduce)').matches) { state.frozen = true; $('btn-freeze').setAttribute('aria-pressed', 'true'); }
-let last = performance.now(), cost = 0, skip = false, touched = true, drawn = 0;
+let last = performance.now(), touched = true, drawn = 0;
 for (const k of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'resize']) window.addEventListener(k, () => { touched = true; }, { passive: true, capture: true });
 function frame(now) {
-  requestAnimationFrame(frame);
-  // where drawing is slow, every second picture will do: the sound comes first
-  if (cost > 5 && (skip = !skip)) return;
-  const dt = Math.min((now - last) / 1000, 0.1); last = now; const t0 = performance.now();
-  if (field?.active) { if (field.draw() && strips.cap) strips.draw(0.9999); }
-  else if (stage.project) {
-    const c = stage.cap;
-    if (c && !state.frozen && !state.scrub && !$('dlg-edit').open) stage.phase = (stage.phase + dt / cycleTime()) % 1;
-    if (c) $('strobe-out').textContent = `1 : ${num(Math.round(cycleTime() / (c.frames / c.rate)))}`;
-    $('strobe').style.setProperty('--fill', `${$('strobe').value}%`);
-    if (!state.frozen || state.scrub || touched || now - drawn > 100) { stage.draw(); if (c) strips.draw(stage.phase); touched = false; drawn = now; }
-  }
-  cost += (performance.now() - t0 - cost) * 0.05;
+  requestAnimationFrame(frame); screenRate.n++;
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  if (field?.active) { field.draw(); return; }
+  const c = stage.cap; if (!stage.project) return;
+  if (c && !state.frozen && !state.scrub && !$('dlg-edit').open) stage.phase = (stage.phase + dt / cycleTime()) % 1;
+  // The machine view only shows colours and may be slow; the graphs have a thread of their own.
+  if (!touched && !state.scrub && now - drawn < (state.frozen ? 500 : 60)) return;
+  stage.draw(); touched = false; drawn = now;
+  if (c) { const r = cycleTime() / (c.frames / c.rate); say($('strobe-out'), `1 : ${r >= 10 ? Math.round(r) : num(r)}`); $('strobe').style.setProperty('--fill', `${$('strobe').value}%`); }
 }
 document.fonts.load(`500 14px ${FONT}`).finally(() => requestAnimationFrame(frame));
 window.addEventListener('resize', () => { if (stage.cap) stage.drawLegend(); showSweep(); });
