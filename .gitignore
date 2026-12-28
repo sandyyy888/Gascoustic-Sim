@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.numba_cache/
+*.wav
+*.npz
+/out/
+/output/
+.DS_Store
+Thumbs.db

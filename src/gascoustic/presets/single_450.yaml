@@ -1,0 +1,26 @@
+name: Single 450 cc
+description: Big off-road single with a short open pipe and an absorptive silencer. One bang every two turns.
+engine:
+  type: four-stroke
+  layout: inline
+  cylinders: 1
+  bore: 96 mm
+  stroke: 62.1 mm
+  rod: 105 mm
+  compression_ratio: 12.5
+  redline: 11000 rpm
+  idle: 1700 rpm
+  intake_valves:  {count: 2, diameter: 37 mm, lift: 10 mm, opens: 22 deg, closes: 58 deg, cd: 0.80}
+  exhaust_valves: {count: 2, diameter: 31 mm, lift: 9 mm, opens: 55 deg, closes: 22 deg, cd: 0.76}
+  combustion: {lambda: 0.88}
+intake:
+  type: individual
+  runner: {length: 200 mm, diameter: 46 mm}
+  throttle: 44 mm
+exhaust:
+  port: {length: 60 mm, diameter: 40 mm}
+  headers: {style: 4-1, primary: {length: 650 mm, diameter: 40 mm}}
+  system:
+    - muffler: {type: absorptive, length: 400 mm, shell: 110 mm, core: 44 mm}
+    - pipe: {length: 80 mm, diameter: 44 mm}
+run: {rpm: 5000 rpm, throttle: 1.0}

@@ -1,0 +1,263 @@
+"""Compiled kernels, part 4: one complete time step, and the frame loop called from Python."""
+from math import ceil, pi
+
+import numba as nb
+import numpy as np
+
+from . import flow
+from .cylinder import DEG, chambers, crankshaft, heat_coefficient, knock_integral
+from .._jit import FAST
+from .layout import *  # noqa: F401,F403
+from .nodes import couple, flow_noise, jets, openings, perforates, volumes
+
+COEFF_EVERY = 48  # frames between updates of the slowly varying wall coefficients
+
+
+@nb.njit(**FAST)
+def ghosts(m):
+    """Ghost cells: mirror images behind rigid walls, smooth extrapolation everywhere else."""
+    S, W = m.S, m.W
+    for e in range(m.ports_i.shape[0]):
+        i, s = m.ports_i[e, PI_CELL], m.ports_i[e, PI_SIGN]
+        ip = m.ports_i[e, PI_PIPE]
+        n = m.pipe_i[ip, 1] - m.pipe_i[ip, 0]
+        wall = m.nodes_i[m.ports_i[e, PI_NODE], NI_KIND] == N_WALL
+        if wall:
+            for k in range(NG):
+                g, q = i - s * (k + 1), i + s * min(k, n - 1)
+                S[RHO, g] = S[RHO, q]
+                W[W_U, g] = -W[W_U, q]
+                W[W_P, g], W[W_C, g] = W[W_P, q], W[W_C, q]
+                W[W_Y1, g], W[W_Y2, g] = W[W_Y1, q], W[W_Y2, q]
+            continue
+        a = i
+        b = i + s if n > 1 else a
+        c = i + 2 * s if n > 2 else b
+        r0, u0, p0 = S[RHO, a], W[W_U, a], W[W_P, a]
+        dr, du, dp = r0 - S[RHO, b], u0 - W[W_U, b], p0 - W[W_P, b]
+        d1, d2 = W[W_Y1, a] - W[W_Y1, b], W[W_Y2, a] - W[W_Y2, b]
+        if abs(dp) > 0.1 * p0 or abs(dr) > 0.1 * r0 or abs(du) > 0.1 * W[W_C, a]:
+            # strong gradients: keep only the slope both neighbours agree on
+            e1, e2, e3 = S[RHO, b] - S[RHO, c], W[W_U, b] - W[W_U, c], W[W_P, b] - W[W_P, c]
+            dr = (min(abs(dr), abs(e1)) if dr > 0 else -min(abs(dr), abs(e1))) if dr * e1 > 0 else 0.0
+            du = (min(abs(du), abs(e2)) if du > 0 else -min(abs(du), abs(e2))) if du * e2 > 0 else 0.0
+            dp = (min(abs(dp), abs(e3)) if dp > 0 else -min(abs(dp), abs(e3))) if dp * e3 > 0 else 0.0
+            dr = min(max(dr, -0.2 * r0), 0.2 * r0)
+            dp = min(max(dp, -0.2 * p0), 0.2 * p0)
+        for k in range(NG):
+            g = i - s * (k + 1)
+            S[RHO, g] = r0 + (k + 1) * dr
+            W[W_U, g] = u0 + (k + 1) * du
+            W[W_P, g] = p0 + (k + 1) * dp
+            W[W_C, g] = W[W_C, a]
+            W[W_Y1, g] = min(max(W[W_Y1, a] + (k + 1) * d1, 0.0), 1.0)
+            W[W_Y2, g] = min(max(W[W_Y2, a] + (k + 1) * d2, 0.0), 1.0)
+
+
+@nb.njit(**FAST)
+def advance(m, dt, mixing, nsc):
+    """One time step of the whole network.
+
+    Returns the fastest wave rate found by the Riemann solvers. If dt turns out to violate the
+    stability limit nothing has been changed yet: the caller repeats with a smaller step.
+    """
+    S, W, G, TH = m.S, m.W, m.G, m.TH
+    n = S.shape[1]
+    flow.k_prims(n, S, W, TH)
+    ghosts(m)
+    flow.k_flatten(n, W)
+    fl = W[W_FLAT]
+    flow.k_edges(n, S[RHO], fl, W[W_EDGE], W[W_EDGE + 1])
+    flow.k_edges(n, W[W_U], fl, W[W_EDGE + 2], W[W_EDGE + 3])
+    flow.k_edges(n, W[W_P], fl, W[W_EDGE + 4], W[W_EDGE + 5])
+    flow.k_trace(n, dt, S, W, G)
+    for k in range(nsc):  # composition: only the gases actually present are transported
+        flow.k_edges(n, W[W_Y1 + k], fl, W[W_EDGE + 6 + 2 * k], W[W_EDGE + 7 + 2 * k])
+        flow.k_trace_scalar(n, dt, W[W_U], G[G_IDX], W[W_Y1 + k], W[W_EDGE + 6 + 2 * k],
+                            W[W_EDGE + 7 + 2 * k], W[W_L + 3 + k], W[W_R + 3 + k])
+    rate = flow.k_hllc(n, W, G, TH)
+    if dt * rate > 1.0:
+        return rate
+    if mixing:
+        flow.k_mixing(n, S, W, G, TH)
+
+    da = m.crank[X_OMEGA] * dt / DEG
+    for c in range(m.cyl_i.shape[0]):
+        m.cyl_f[c, CF_ANG] = m.cyl_f[c, CF_THPREV] + 0.5 * da
+    openings(m, dt)
+    couple(m, dt)
+
+    flow.k_update(n, dt, S, W, G)
+    for k in range(nsc):
+        flow.k_update_scalar(n, dt, S[SP1 + k], W[W_F + 3 + k], G)
+    flow.k_friction_heat(n, dt, S, W, G, TH)
+    a, g, h = m.modes[0], m.modes[1], m.modes[2]
+    nm = m.modes.shape[1]
+    for j in range(0, nm, 2):
+        flow.k_memory_u(n, dt, S[MOM], S[RHO], m.Z[j], m.Z[j + 1], G[G_VR], a[j], g[j], a[j + 1], g[j + 1])
+        flow.k_memory_t(n, dt, S[ENE], W[W_RCP], S[TEM], m.Z[nm + j], m.Z[nm + j + 1], G[G_KR],
+                        a[j], h[j], a[j + 1], h[j + 1])
+    if m.perf_i.shape[0] > 0:
+        perforates(m, dt)
+    torque = 0.0
+    if m.cyl_i.shape[0] > 0:
+        torque = chambers(m, dt, da)
+    volumes(m, dt)
+    if m.cyl_i.shape[0] > 0:
+        crankshaft(m, dt, torque)
+        a = m.crank[X_ANGLE] + da
+        m.crank[X_REVS] += da / 360.0
+        m.crank[X_ANGLE] = a - 2160.0 if a >= 2160.0 else a
+    return rate
+
+
+@nb.njit(**FAST)
+def floors(m):
+    """Repair cells that have run into the validity limits of the model, and count them."""
+    S, G, W = m.S, m.G, m.W
+    bad = 0
+    mach = 0.0
+    tmax = 0.0
+    for i in range(S.shape[1]):
+        if G[G_IV, i] <= 0.0:
+            continue
+        if S[RHO, i] < 1e-5:
+            f = 1e-5 / max(S[RHO, i], 1e-12)
+            for v in range(5):
+                S[v, i] *= f
+            bad += 1
+        if S[TEM, i] <= 60.5:  # reset the energy to match the floor temperature
+            ri = 1.0 / S[RHO, i]
+            u = S[MOM, i] * ri
+            _, _, e = flow.gas(m.TH, 61.0, S[SP1, i] * ri, S[SP2, i] * ri)
+            S[ENE, i] = S[RHO, i] * (e + 0.5 * u * u)
+            S[TEM, i] = 61.0
+            bad += 1
+        S[SP1, i] = min(max(S[SP1, i], 0.0), S[RHO, i])
+        S[SP2, i] = min(max(S[SP2, i], 0.0), S[RHO, i])
+        mach = max(mach, abs(W[W_U, i]) / W[W_C, i])
+        tmax = max(tmax, S[TEM, i])
+    m.diag[D_FLOOR] += bad
+    m.diag[D_MAXMACH] = max(mach, m.diag[D_MAXMACH] * 0.9999)
+    m.diag[D_MAXT] = tmax
+
+
+@nb.njit(**FAST)
+def record(m, f, probe_out):
+    """Sample every probe (linear interpolation between cell centres)."""
+    S, W, nf = m.S, m.W, m.nodes_f
+    for k in range(m.probes_i.shape[0]):
+        i = m.probes_i[k, 1]
+        if m.probes_i[k, 0] == P_PIPE:
+            w = m.probes_f[k, 0]
+            j = i + 1
+            r0, r1 = 1.0 / S[RHO, i], 1.0 / S[RHO, j]
+            p = 0.0
+            # pressure from the updated conserved state, not from the start-of-step primitives
+            for q, wt, ri in ((i, 1.0 - w, r0), (j, w, r1)):
+                y1, y2, u = S[SP1, q] * ri, S[SP2, q] * ri, S[MOM, q] * ri
+                R, cv, e = flow.gas(m.TH, S[TEM, q], y1, y2)
+                T = S[TEM, q] + (S[ENE, q] * ri - 0.5 * u * u - e) / cv
+                p += wt * S[RHO, q] * R * T
+                probe_out[k, f, 1] = T if q == i else (1.0 - w) * probe_out[k, f, 1] + w * T
+            probe_out[k, f, 0] = p
+            probe_out[k, f, 2] = (1.0 - w) * S[RHO, i] + w * S[RHO, j]
+            probe_out[k, f, 3] = (1.0 - w) * S[MOM, i] * r0 + w * S[MOM, j] * r1
+            probe_out[k, f, 4] = (1.0 - w) * S[SP1, i] * r0 + w * S[SP1, j] * r1
+            probe_out[k, f, 5] = (1.0 - w) * S[SP2, i] * r0 + w * S[SP2, j] * r1
+        else:
+            probe_out[k, f, 0] = nf[i, NF_P]
+            probe_out[k, f, 1] = nf[i, NF_T]
+            probe_out[k, f, 2] = nf[i, NF_P] / (nf[i, NF_R] * nf[i, NF_T])
+            probe_out[k, f, 3] = 0.0
+            probe_out[k, f, 4] = nf[i, NF_Y1]
+            probe_out[k, f, 5] = nf[i, NF_Y2]
+
+
+@nb.njit(error_model="numpy", nogil=True, cache=True)  # deliberately without fastmath: NaN must be seen
+def healthy(m):
+    s = 0.0
+    e = m.S[ENE]
+    for i in range(e.shape[0]):
+        s += abs(e[i])
+    for i in range(m.nodes_f.shape[0]):
+        s += abs(m.nodes_f[i, NF_P]) + abs(m.nodes_f[i, NF_T])
+    return s + abs(m.crank[X_OMEGA]) < 1e300
+
+
+@nb.njit(**FAST)
+def seed_random(seed):
+    np.random.seed(seed)
+
+
+@nb.njit(**FAST)
+def run(m, nframes, fdt, cfl, mixing, nsc, probe_out, src_out, crank_out):
+    """Advance by nframes output samples of length fdt, sub-stepping as stability demands."""
+    S, W, G = m.S, m.W, m.G
+    n = S.shape[1]
+    nsrc = src_out.shape[0]
+    has_jet = False
+    for k in range(m.necks_i.shape[0]):
+        has_jet |= m.necks_i[k, K_KIND] == NK_JET
+    steps = 0
+    for f in range(nframes):
+        frame = int(m.diag[D_FRAME])
+        for k in range(NU):  # controls glide to their targets in about 5 ms
+            if k != U_SPARE:
+                m.ctrl_f[k] += (m.ctrl[k] - m.ctrl_f[k]) * min(fdt / 0.004, 1.0)
+        if frame % COEFF_EVERY == 0:
+            flow.k_coefficients(n, S, G, m.TH, 1.0 if frame == 0 else min(COEFF_EVERY * fdt / 0.008, 1.0))
+        for c in range(m.cyl_i.shape[0]):
+            heat_coefficient(m, c, m.cyl_i[c, CI_NODE])
+        for q in range(nsrc):
+            for j in range(SRC_CH):
+                src_out[q, f, j] = 0.0
+        left = fdt
+        rate = m.diag[D_RATE]
+        nsub = 0
+        while left > 1e-9 * fdt and nsub < 2000:
+            dt = left / max(1.0, ceil(left * rate / cfl - 1e-9))
+            rate = advance(m, dt, mixing, nsc)
+            if dt * rate > 1.0:  # rejected
+                rate *= 1.1
+                continue
+            left -= dt
+            nsub += 1
+            wt = dt / fdt
+            for e in range(m.ports_i.shape[0]):
+                q = m.ports_i[e, PI_SRC]
+                if q >= 0:
+                    v = -m.ports_f[e, PF_V]
+                    src_out[q, f, 0] += wt * v * m.ports_f[e, PF_A]
+                    src_out[q, f, 1] += wt * v
+                    src_out[q, f, 2] += wt * abs(m.ports_f[e, PF_MDOT]) / (m.ports_f[e, PF_A] * max(abs(v), 1e-6))
+                    src_out[q, f, 3] += wt * m.ports_f[e, PF_T]
+            for k in range(m.necks_i.shape[0]):
+                q = m.necks_i[k, K_SRC]
+                if q >= 0:
+                    src_out[q, f, 0] += wt * m.necks_f[k, KF_Q]
+                    src_out[q, f, 1] += wt * m.necks_f[k, KF_Q] / max(m.necks_f[k, KF_AREA], 1e-9)
+                    src_out[q, f, 2] += wt * m.necks_f[k, KF_RHO]
+                    src_out[q, f, 3] += wt * 300.0
+        m.diag[D_RATE] = rate
+        if not healthy(m):
+            return -1
+        steps += nsub
+        if has_jet:
+            jets(m, fdt, frame, nsub)
+        if m.amb[3] > 0.0:
+            flow_noise(m, fdt)
+        if len(m.react) > 0 and frame % 4 == 0:
+            flow.k_react(m.react, 4.0 * fdt, S, m.amb[4], m.amb[6], m.amb[7])
+        if m.cyl_i.shape[0] > 0:
+            knock_integral(m, fdt)
+            crank_out[f, 0] = m.crank[X_ANGLE]
+            crank_out[f, 1] = m.crank[X_OMEGA] * 30.0 / pi
+            crank_out[f, 2] = m.crank[X_TGAS]
+        if frame % 8 == 0:
+            floors(m)
+        record(m, f, probe_out)
+        m.diag[D_TIME] += fdt
+        m.diag[D_FRAME] += 1.0
+    m.diag[D_NSUB] = steps / max(nframes, 1)
+    return steps

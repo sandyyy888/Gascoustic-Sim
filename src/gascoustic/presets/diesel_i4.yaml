@@ -1,0 +1,29 @@
+name: Diesel four 2.0 L
+description: Naturally aspirated direct-injection diesel. No throttle; the pedal sets the fuel quantity.
+engine:
+  type: four-stroke
+  layout: inline
+  cylinders: 4
+  bore: 81 mm
+  stroke: 95.5 mm
+  rod: 144 mm
+  compression_ratio: 18
+  fuel: diesel
+  redline: 4800 rpm
+  idle: 800 rpm
+  intake_valves:  {count: 2, diameter: 28 mm, lift: 8.5 mm, opens: 8 deg, closes: 35 deg}
+  exhaust_valves: {count: 2, diameter: 26 mm, lift: 8.5 mm, opens: 45 deg, closes: 8 deg}
+  combustion: {model: diesel, lambda: 1.35, injection: 9 deg, duration: 60 deg}
+intake:
+  runner: {length: 250 mm, diameter: 36 mm}
+  plenum: 2.5 L
+  airbox: 8 L
+exhaust:
+  port: {length: 70 mm, diameter: 32 mm}
+  headers: {style: log, primary: {length: 80 mm, diameter: 34 mm}}
+  system:
+    - catalyst: {length: 130 mm, diameter: 120 mm}
+    - pipe: {length: 1.8 m, diameter: 55 mm, bends: 120 deg}
+    - muffler: {type: chamber, length: 450 mm, shell: 180 mm, chambers: 2}
+    - pipe: {length: 0.5 m, diameter: 50 mm}
+run: {rpm: 2000 rpm, throttle: 0.8}

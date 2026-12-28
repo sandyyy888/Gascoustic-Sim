@@ -1,0 +1,530 @@
+"""Describe a network of pipes and nodes, then compile it into arrays for the kernels.
+
+    net = Network()
+    net.pipe("tube", "wall", "ambient", length=0.5, diameter=0.02)
+    net.probe("end", pipe="tube", x=0.01)
+    sim = net.build(sim_rate=48000)
+    out = sim.run(0.1)
+
+Units are SI throughout. Pipe ends attach to nodes; nodes are walls, atmospheres, volumes or
+junctions. Everything an engine needs (cylinders, valves, turbo parts) is built from these.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from ..gas.thermo import DissociationTable, Mixture, WorkingFluid
+from . import layout as L
+
+# relaxation modes for the acoustic boundary layer, fitted to the exact Zwikker-Kosten / Zielke
+# kernel over nearly six decades of (frequency x radius^2 / viscosity). See docs/VALIDATION.md.
+LOSS_MODES = {
+    0: np.zeros((2, 0)),
+    4: np.array([[7.082048e01, 1.351558e03, 2.469283e04, 5.448022e05],
+                 [15.549168, 67.873762, 288.904884, 1878.576432]]),
+    6: np.array([[3.670310e01, 2.727707e02, 1.989060e03, 1.435913e04, 1.043316e05, 1.184566e06],
+                 [7.455637, 20.82666, 56.158769, 150.600907, 413.491277, 2652.851397]]),
+    8: np.array([[2.917958e01, 1.307017e02, 5.757874e02, 2.528738e03, 1.106835e04, 4.849079e04,
+                  2.222331e05, 1.997390e06],
+                 [5.123644, 10.628128, 22.56494, 47.270262, 98.808508, 207.875517, 483.033431,
+                  3429.128666]]),
+}
+# Silva et al. (2009): n1, d1, d2 of the radiation impedance of a pipe end
+RADIATION = {"unflanged": (0.167, 1.393, 0.457), "flanged": (0.182, 1.825, 0.649)}
+NTAB = 1441
+
+
+@dataclass
+class End:
+    """How a pipe end attaches to a node."""
+
+    node: str
+    valve: int = -1
+    loss: float = 0.5  # entry loss coefficient for flow from a volume into the pipe
+    dir: tuple | None = None  # unit vector from the node into the pipe (junction momentum)
+    fuel: bool = False  # port injection happens here
+    radiation: str | None = None
+    stratify: float = 0.0  # two-stroke scavenging: 0 perfect mixing, 1 perfect displacement
+    links: tuple = ()  # further (node, valve) pairs facing the same pipe end (rotary ports)
+
+
+@dataclass
+class Pipe:
+    id: str
+    a: End
+    b: End
+    length: float
+    profile: list  # [(x, diameter), ...]
+    channels: int = 1
+    roughness: float = 4.5e-5
+    wall_temperature: float | None = None  # None: adiabatic
+    wall_auto: dict | None = None
+    heat: float = 1.0
+    friction: float = 1.0
+    bend_loss: float = 0.0
+    resistivity: float = 0.0  # packing flow resistivity, Pa s/m2
+    acoustic_loss: float = 1.0
+    design_temperature: float | None = None
+    dx: float | None = None
+    init: dict = field(default_factory=dict)
+    reactive: bool = False
+    path: list | None = None  # polyline for the schematic
+    outline: float | None = None  # drawn diameter, if different from the flow diameter
+    group: str = ""
+    # filled by build()
+    start: int = 0
+    n: int = 0
+    h: float = 0.0
+
+    def diameter(self, x):
+        xs, ds = zip(*self.profile)
+        return np.interp(x, xs, ds)
+
+
+class Network:
+    def __init__(self, fluid: WorkingFluid | None = None, p=101325.0, T=293.15, loss_modes=4, mixing=True):
+        self.fluid = fluid or WorkingFluid(["air"])
+        self.p, self.T = float(p), float(T)
+        self.loss_modes, self.mixing = loss_modes, mixing
+        self.nodes: dict[str, dict] = {}
+        self.pipes: list[Pipe] = []
+        self.valves: list[dict] = []
+        self.necks: list[dict] = []
+        self.tables: list[np.ndarray] = []
+        self.cylinders: list[dict] = []
+        self.perforations: list[dict] = []
+        self.probes: list[dict] = []
+        self.controls: dict[str, dict] = {}
+        self.crank: dict | None = None
+        self.octane = 95.0
+        self.flow_noise = 0.0  # scale of turbulence noise at valves (1 = physical estimate)
+        self.notes: list[str] = []
+        self.meta: dict[str, Any] = {}
+        self.node("ambient", "atmosphere")
+
+    # --- description ----------------------------------------------------------------------------
+    def node(self, id, kind, **kw):
+        kinds = {"wall": L.N_WALL, "volume": L.N_VOLUME, "junction": L.N_JUNCTION, "atmosphere": L.N_ATMOSPHERE}
+        if kind not in kinds:
+            raise ValueError(f"node '{id}': unknown kind '{kind}' (use {', '.join(kinds)})")
+        if id in self.nodes:
+            raise ValueError(f"node '{id}' is defined twice")
+        self.nodes[id] = {"kind": kinds[kind], "p": self.p, "T": self.T, "Y1": 0.0, "Y2": 0.0,
+                          "V": 0.0, "hA": 0.0, "Tw": self.T, "pos": None, **kw}
+        return id
+
+    def table(self, values):
+        """Register a lookup table over [0, 1]."""
+        v = np.asarray(values, float)
+        x = np.linspace(0, 1, len(v))
+        self.tables.append(np.interp(np.linspace(0, 1, NTAB), x, v))
+        return len(self.tables) - 1
+
+    def control(self, name, value=0.0, lo=0.0, hi=1.0, label=None, unit=""):
+        """A live input that valves, holes and jets can follow; returns its slot."""
+        if name not in self.controls:
+            slot = L.U_USER + len(self.controls)
+            if slot >= L.NU:
+                raise ValueError("too many user controls (max 32)")
+            self.controls[name] = {"slot": slot, "value": value, "lo": lo, "hi": hi,
+                                   "label": label or name.replace("_", " "), "unit": unit}
+        return self.controls[name]["slot"]
+
+    def valve(self, kind="const", area=0.0, **kw):
+        kinds = {"const": L.V_CONST, "table": L.V_TABLE, "control": L.V_CONTROL, "reed": L.V_REED}
+        self.valves.append({"kind": kinds[kind], "area": area, **kw})
+        return len(self.valves) - 1
+
+    def pipe(self, id, a, b, length, diameter=None, profile=None, area=None, **kw):
+        if any(p.id == id for p in self.pipes):
+            raise ValueError(f"pipe '{id}' is defined twice")
+        if length <= 0:
+            raise ValueError(f"pipe '{id}': length must be positive")
+        if area is not None:
+            diameter = math.sqrt(4 * area / math.pi)
+        if profile is None:
+            if diameter is None:
+                raise ValueError(f"pipe '{id}' needs a diameter or a profile")
+            d = list(diameter) if isinstance(diameter, (list, tuple)) else [diameter]
+            d = d * 2 if len(d) == 1 else d
+            profile = [(length * i / (len(d) - 1), float(v)) for i, v in enumerate(d)]
+        profile = sorted((float(x), float(d)) for x, d in profile)
+        if min(d for _, d in profile) <= 0:
+            raise ValueError(f"pipe '{id}': diameters must be positive")
+        ends = []
+        for e, s in ((a, 1.0), (b, -1.0)):
+            e = End(e) if isinstance(e, str) else (End(**e) if isinstance(e, dict) else e)
+            if e.valve >= 0 and self.nodes.get(e.node, {}).get("kind") == L.N_JUNCTION:
+                raise ValueError(f"pipe '{id}': a valve cannot sit on junction '{e.node}'; use a volume")
+            if e.node == "wall" and "wall" not in self.nodes:
+                self.node("wall", "wall")
+            if e.dir is None:
+                e.dir = (s, 0.0, 0.0)
+            n = math.sqrt(sum(v * v for v in e.dir))
+            e.dir = tuple(v / n for v in e.dir)
+            ends.append(e)
+        p = Pipe(id, ends[0], ends[1], float(length), profile, **kw)
+        self.pipes.append(p)
+        return p
+
+    def neck(self, id, a, b, area, length=0.0, cd=0.7, valve=-1, radiation=None, kind="plain", **kw):
+        """Lumped short passage (orifice, tone hole, leak, air jet) between two nodes."""
+        for n in (a, b):
+            if n == "wall":
+                raise ValueError(f"neck '{id}' cannot end at a wall")
+        self.necks.append({"id": id, "a": a, "b": b, "area": area, "length": length, "cd": cd,
+                           "valve": valve, "radiation": radiation, "kind": kind, **kw})
+
+    def perforation(self, a, b, start_a, start_b, length, porosity, hole_diameter, thickness=1.5e-3,
+                    cd=0.8, resistance=0.0, grazing=0.3):
+        """Couple pipes a and b through a perforated wall over a common length."""
+        self.perforations.append(dict(a=a, b=b, start_a=start_a, start_b=start_b, length=length,
+                                      porosity=porosity, d=hole_diameter, t=thickness, cd=cd,
+                                      res=resistance, graze=grazing))
+
+    def probe(self, id, pipe=None, x=0.0, node=None, kind="pressure", label=None):
+        if any(p["id"] == id for p in self.probes):
+            raise ValueError(f"probe '{id}' is defined twice")
+        self.probes.append({"id": id, "pipe": pipe, "x": float(x), "node": node, "kind": kind,
+                            "label": label or id})
+
+    def get_pipe(self, id) -> Pipe:
+        for p in self.pipes:
+            if p.id == id:
+                return p
+        raise ValueError(f"no pipe named '{id}'. Pipes: {', '.join(p.id for p in self.pipes)}")
+
+    # --- compilation ----------------------------------------------------------------------------
+    def build(self, sim_rate=48000.0, cfl=0.92, seed=1):
+        from .simulation import Simulation
+
+        return Simulation(self, float(sim_rate), cfl, seed)
+
+    def locate(self, probe):
+        """(type, index, weight) of a probe."""
+        if probe["node"] is not None:
+            names = list(self.nodes)
+            if probe["node"] not in names:
+                raise ValueError(f"probe '{probe['id']}': no node named '{probe['node']}'")
+            return L.P_NODE, names.index(probe["node"]), 0.0
+        p = self.get_pipe(probe["pipe"])
+        x = min(max(probe["x"], 0.0), p.length)
+        s = x / p.h - 0.5
+        i = min(max(int(math.floor(s)), 0), max(p.n - 2, 0))
+        w = min(max(s - i, 0.0), 1.0) if p.n > 1 else 0.0
+        return L.P_PIPE, p.start + i, w
+
+    def compile(self, sim_rate, cfl):
+        fluid = self.fluid
+        names = list(self.nodes)
+        idx = {n: i for i, n in enumerate(names)}
+        for p in self.pipes:
+            for e in (p.a, p.b):
+                for n in (e.node, *(n for n, _ in e.links)):
+                    if n not in idx:
+                        raise ValueError(f"pipe '{p.id}' connects to unknown node '{n}'")
+        for k in self.necks:
+            for n in (k["a"], k["b"]):
+                if n not in idx:
+                    raise ValueError(f"neck '{k['id']}' connects to unknown node '{n}'")
+
+        # 1. grid: cells as large as the time step allows, so every pipe runs near CFL 1
+        def peak(p, key, default):  # initial values may be given as profiles [(x, value), ...]
+            v = p.init.get(key, default)
+            return max(q for _, q in v) if isinstance(v, (list, tuple)) else float(v)
+
+        def cells(p):
+            T = p.design_temperature or peak(p, "T", self.T)
+            c = float(fluid.sound_speed(T, peak(p, "Y1", 0.0), peak(p, "Y2", 0.0)))
+            want = p.dx or 1.45 * c / (sim_rate * cfl)
+            p.n = max(1, int(p.length / want + 1e-9))
+            if p.n == 1 and p.length < want:
+                self.notes.append(f"pipe '{p.id}' ({p.length * 1e3:.0f} mm) is shorter than one cell "
+                                  f"({want * 1e3:.0f} mm); it will slow the simulation down")
+            p.h = p.length / p.n
+
+        for p in self.pipes:
+            cells(p)
+        # volumes too small for explicit coupling become (implicit) junctions
+        face = {n: 0.0 for n in names}
+        for p in self.pipes:
+            for e, x in ((p.a, 0.0), (p.b, p.length)):
+                face[e.node] += p.channels * math.pi / 4 * float(p.diameter(x)) ** 2 * p.h
+        for n, d in self.nodes.items():
+            if d["kind"] == L.N_VOLUME and d.get("cyl") is None and d["V"] < 1.5 * face[n]:
+                if any(e.node == n and e.valve >= 0 for p in self.pipes for e in (p.a, p.b)):
+                    self.notes.append(f"volume '{n}' was enlarged from {d['V'] * 1e6:.0f} to {1.5e6 * face[n]:.0f} cc "
+                                      "to match the grid; use a finer grid for its true size")
+                    d["V"] = 1.5 * face[n]
+                else:
+                    d["kind"] = L.N_JUNCTION
+                    self.notes.append(f"volume '{n}' is so small that it is treated as a junction")
+
+        # 2. cell arrays
+        N = sum(p.n + 2 * L.NG for p in self.pipes) + 1
+        N = max(N, 2 * L.NG + 2)
+        S, W, G = np.zeros((L.NS, N)), np.zeros((L.NW, N)), np.zeros((L.NGEO, N))
+        pipe_i = np.zeros((len(self.pipes), 2), np.int64)
+        react = []
+        pos = 0
+        G[L.G_IDX], G[L.G_DH], G[L.G_RGH], G[L.G_SHAPE] = 1.0, 0.05, 1e-3, 1.0
+
+        def fill(sl, p, T, u, Y1, Y2):
+            R, e = fluid.R(Y1, Y2), fluid.e(T, Y1, Y2)
+            rho = p / (R * T)
+            S[L.RHO, sl], S[L.MOM, sl] = rho, rho * u
+            S[L.ENE, sl] = rho * (e + 0.5 * u * u)
+            S[L.SP1, sl], S[L.SP2, sl], S[L.TEM, sl] = rho * Y1, rho * Y2, T
+
+        fill(slice(0, N), self.p, self.T, 0.0, 0.0, 0.0)
+        for k, p in enumerate(self.pipes):
+            p.start = pos + L.NG
+            sl = slice(p.start, p.start + p.n)
+            pipe_i[k] = p.start, p.start + p.n
+            pos += p.n + 2 * L.NG
+            xf = p.h * np.arange(p.n + 1)
+            xc = 0.5 * (xf[1:] + xf[:-1])
+            q = p.channels * math.pi / 4
+            sub = np.linspace(0, 1, 9)
+            # exact-ish cell volumes, so cones keep their true volume
+            vol = np.array([np.trapezoid(q * p.diameter(a + sub * p.h) ** 2, a + sub * p.h) for a in xf[:-1]])
+            af = q * p.diameter(xf) ** 2
+            g = slice(p.start - L.NG, p.start + p.n + L.NG)
+            G[L.G_IDX, g] = 1.0 / p.h
+            G[L.G_AF, p.start:p.start + p.n + 1] = af
+            G[L.G_IV, sl] = 1.0 / vol
+            G[L.G_DA, sl] = np.diff(af) / vol
+            am = vol / p.h
+            G[L.G_DL, sl] = np.diff(af) / p.h / am
+            G[L.G_DH, sl] = np.sqrt(am / q)
+            G[L.G_RGH, sl] = p.roughness / G[L.G_DH, sl]
+            G[L.G_KB, sl] = p.bend_loss / p.length
+            G[L.G_FM, sl] = p.friction
+            G[L.G_RES, sl] = p.resistivity
+            G[L.G_AC, sl] = p.acoustic_loss
+            i0 = {"p": self.p, "T": self.T, "u": 0.0, "Y1": 0.0, "Y2": 0.0, **p.init}
+            vals = {kk: np.interp(xc, *zip(*v)) if isinstance(v, (list, tuple)) else np.full(p.n, float(v))
+                    for kk, v in i0.items()}
+            fill(sl, vals["p"], vals["T"], vals["u"], vals["Y1"], vals["Y2"])
+            adiabatic = p.wall_temperature is None and p.wall_auto is None
+            G[L.G_HM, sl] = 0.0 if adiabatic else p.heat
+            G[L.G_TW, sl] = p.wall_temperature if p.wall_temperature is not None else vals["T"]
+            if adiabatic:
+                G[L.G_KR, sl] = 0.0
+            for a, b in ((p.start - L.NG, p.start), (p.start + p.n, p.start + p.n + L.NG)):
+                src = p.start if b == p.start else p.start + p.n - 1
+                S[:, a:b] = S[:, [src]]
+            if p.reactive:
+                react.extend(range(p.start, p.start + p.n))
+
+        # 3. nodes, ports, radiation loads
+        ports: list[tuple] = []
+        groups = 0
+        for k, p in enumerate(self.pipes):
+            for e, cell, face_, sgn, x in ((p.a, p.start, p.start, 1, 0.0), (p.b, p.start + p.n - 1, p.start + p.n, -1, p.length)):
+                g = -1
+                if e.links:
+                    g, groups = groups, groups + 1
+                ports.append((p, e, cell, face_, sgn, k, x, e.node, e.valve, g))
+                for node, valve in e.links:
+                    ports.append((p, e, cell, face_, sgn, k, x, node, valve, g))
+        ports.sort(key=lambda t: idx[t[7]])
+        rad, sources = [], []
+
+        def radiation(kind, area, node, label):
+            if kind not in RADIATION:
+                raise ValueError(f"unknown radiation type '{kind}' (use {', '.join(RADIATION)} or none)")
+            nd = self.nodes[node]
+            c0 = float(fluid.sound_speed(nd["T"], nd["Y1"], nd["Y2"]))
+            r0 = nd["p"] / (float(fluid.R(nd["Y1"], nd["Y2"])) * nd["T"])
+            row = np.zeros(L.NRAD)
+            row[[L.R_N1, L.R_D1, L.R_D2]] = RADIATION[kind]
+            row[L.R_TAU], row[L.R_Z] = math.sqrt(area / math.pi) / c0, r0 * c0 / area
+            rad.append(row)
+            sources.append({"label": label, "area": area, "rho": r0, "c": c0, "node": node, "kind": kind})
+            return len(rad) - 1, len(sources) - 1
+
+        pi_, pf = np.zeros((len(ports), L.NPI), np.int64), np.zeros((len(ports), L.NPF))
+        port_index = {}
+        for j, (p, e, cell, fc, sgn, k, x, node, valve, g) in enumerate(ports):
+            area = p.channels * math.pi / 4 * float(p.diameter(x)) ** 2
+            G[L.G_AF, fc] = area  # face area exactly at the physical end
+            nd = self.nodes[node]
+            q = s = -1
+            if nd["kind"] == L.N_ATMOSPHERE and (e.radiation or "unflanged") != "none":
+                q, s = radiation(e.radiation or "unflanged", area, node, p.id)
+            pi_[j] = cell, fc, sgn, idx[node], valve, q, s, k, g
+            pf[j, L.PF_SHARE] = 1.0
+            pf[j, L.PF_A], pf[j, L.PF_KIN], pf[j, L.PF_FUEL], pf[j, L.PF_STRAT] = area, e.loss, float(e.fuel), e.stratify
+            pf[j, L.PF_NX:L.PF_NZ + 1] = e.dir
+            port_index.setdefault((p.id, "a" if sgn > 0 else "b"), j)
+
+        ni, nf = np.zeros((len(names), L.NNI), np.int64), np.zeros((len(names), L.NNF))
+        for i, n in enumerate(names):
+            d = self.nodes[n]
+            mine = [j for j in range(len(ports)) if pi_[j, L.PI_NODE] == i]
+            ni[i, L.NI_KIND], ni[i, L.NI_CYL] = d["kind"], -1
+            ni[i, L.NI_P0], ni[i, L.NI_NP] = (mine[0] if mine else 0), len(mine)
+            V = d["V"]
+            if d["kind"] == L.N_JUNCTION:
+                if not mine:
+                    raise ValueError(f"junction '{n}' has no pipes")
+                # contents are stored explicitly, so a given volume must hold at least one step's flow
+                V = max(V, 0.5 * sum(pf[j, L.PF_A] / G[L.G_IDX, pi_[j, L.PI_CELL]] for j in mine)) if V > 0 else 0.0
+            elif d["kind"] in (L.N_WALL, L.N_ATMOSPHERE):
+                V = 1.0
+            elif V <= 0:
+                raise ValueError(f"volume '{n}' needs a positive volume")
+            R, cp = float(fluid.R(d["Y1"], d["Y2"])), float(fluid.cp(d["T"], d["Y1"], d["Y2"]))
+            m = d["p"] * V / (R * d["T"])
+            nf[i, L.NF_M], nf[i, L.NF_E] = m, m * float(fluid.e(d["T"], d["Y1"], d["Y2"]))
+            nf[i, L.NF_M1], nf[i, L.NF_M2], nf[i, L.NF_V] = m * d["Y1"], m * d["Y2"], V
+            nf[i, L.NF_T], nf[i, L.NF_P], nf[i, L.NF_PBAR] = d["T"], d["p"], d["p"]
+            nf[i, L.NF_Y1], nf[i, L.NF_Y2], nf[i, L.NF_R], nf[i, L.NF_CP] = d["Y1"], d["Y2"], R, cp
+            nf[i, L.NF_HA], nf[i, L.NF_TW] = d["hA"], d["Tw"]
+
+        # 4. valves, tables, necks
+        vi, vf = np.zeros((len(self.valves), L.NVI), np.int64), np.zeros((len(self.valves), L.NVF))
+        linear = None
+        for k, v in enumerate(self.valves):
+            tab = v.get("table", -1)
+            if v["kind"] == L.V_CONTROL and tab < 0:
+                linear = self.table([0, 1]) if linear is None else linear
+                tab = linear
+            vi[k] = v["kind"], v.get("cyl", 0), tab, v.get("control", -1), 0
+            vf[k, L.VF_AREA], vf[k, L.VF_PHASE], vf[k, L.VF_MIN] = v["area"], v.get("phase", 0.0), v.get("min", 0.0)
+            vf[k, L.VF_OMEGA] = 2 * math.pi * v.get("frequency", 1.0)
+            vf[k, L.VF_DAMP], vf[k, L.VF_GAIN] = v.get("damping", 0.1), v.get("gain", 0.0)
+            vf[k, L.VF_XMAX], vf[k, L.VF_WIDTH] = v.get("xmax", 1.0), v.get("width", 0.0)
+            vf[k, L.VF_REST] = vf[k, L.VF_X] = v.get("rest", 0.0)
+            vf[k, L.VF_NOW] = v["area"]
+        tabs = np.array(self.tables) if self.tables else np.zeros((1, NTAB))
+
+        ki, kf = np.zeros((len(self.necks), L.NKI), np.int64), np.zeros((len(self.necks), L.NKF))
+        kinds = {"plain": L.NK_PLAIN, "jet": L.NK_JET}
+        for k, d in enumerate(self.necks):
+            q = s = -1
+            if d["radiation"]:
+                q, s = radiation(d["radiation"], d["area"], d["b"], d["id"])
+            ki[k] = idx[d["a"]], idx[d["b"]], d["valve"], q, s, kinds[d["kind"]], d.get("control", -1)
+            r = math.sqrt(d["area"] / math.pi)
+            kf[k, L.KF_AREA] = d["area"]
+            kf[k, L.KF_LEN] = max(d["length"] + d.get("end_correction", 0.6) * r, 1e-4)
+            cd = d["cd"]
+            kf[k, L.KF_CDF], kf[k, L.KF_CDR] = cd if isinstance(cd, (list, tuple)) else (cd, cd)
+            kf[k, L.KF_RV] = d.get("resistance", 0.0)
+            if d["kind"] == "jet":
+                kf[k, L.KF_P1:L.KF_P6 + 1] = (d["window"], d["channel"], d.get("offset", 0.0),
+                                              d.get("convection", 0.4), d.get("full_pressure", 1.0),
+                                              d.get("turbulence", 0.02))
+        lists = [[k for k in range(len(self.necks)) if i in (ki[k, L.K_A], ki[k, L.K_B])] for i in range(len(names))]
+        flat = []
+        for i, lst in enumerate(lists):
+            ni[i, L.NI_K0], ni[i, L.NI_NK] = len(flat), len(lst)
+            flat.extend(lst)
+
+        # 5. perforated couplings: one short neck per overlapping cell pair
+        hi, hf = [], []
+        for d in self.perforations:
+            pa, pb = self.get_pipe(d["a"]), self.get_pipe(d["b"])
+            ntot = max(int(round(d["length"] / min(pa.h, pb.h))), 1)
+            seg = d["length"] / ntot
+            for j in range(ntot):
+                s = (j + 0.5) * seg
+                ia = min(max(int((d["start_a"] + s) / pa.h), 0), pa.n - 1)
+                ib = min(max(int((d["start_b"] + s) / pb.h), 0), pb.n - 1)
+                area = math.pi * float(pa.diameter(d["start_a"] + s)) * seg * d["porosity"]
+                # hole mass length: wall thickness + end corrections with hole interaction (Fok)
+                e = 0.85 * d["d"] * max(1 - 1.47 * math.sqrt(d["porosity"]) + 0.47 * d["porosity"] ** 1.5, 0.05)
+                hi.append((pa.start + ia, pb.start + ib))
+                hf.append((area, d["t"] + e, 0.0, d["cd"], d["res"], d["graze"]))
+
+        # 6. cylinders and crank
+        ci, cf = np.zeros((len(self.cylinders), L.NCI), np.int64), np.zeros((len(self.cylinders), L.NCF))
+        crank = np.zeros(L.NX)
+        crank[L.X_INERTIA], crank[L.X_NREV], crank[L.X_STROKE] = 1.0, 2.0, 0.1
+        ctrl = np.zeros(L.NU)
+        ctrl[L.U_LAMBDA], ctrl[L.U_IGN], ctrl[L.U_FUEL] = 1.0, 1.0, 1.0
+        for c, d in enumerate(self.cylinders):
+            i = idx[d["node"]]
+            ni[i, L.NI_CYL] = c
+            for key, val in d["i"].items():
+                ci[c, getattr(L, key)] = val
+            for key, val in d["f"].items():
+                cf[c, getattr(L, key)] = val
+            ci[c, L.CI_NODE] = i
+            ci[c, L.CI_CASE] = idx[d["case"]] if d.get("case") else -1
+            a = (-cf[c, L.CF_PHASE]) % cf[c, L.CF_PERIOD]
+            cf[c, L.CF_THPREV] = cf[c, L.CF_ANG] = a
+        if self.crank:
+            for key, val in self.crank.items():
+                if key.startswith("X_"):
+                    crank[getattr(L, key)] = val
+                elif key.startswith("U_"):
+                    ctrl[getattr(L, key)] = val
+        for d in self.controls.values():
+            ctrl[d["slot"]] = d["value"]
+        if len(ci):
+            from .cylinder import chamber_volume
+
+            for c in range(len(ci)):
+                i = ci[c, L.CI_NODE]
+                V = chamber_volume(cf, c, ci[c, L.CI_KIND], cf[c, L.CF_THPREV])
+                nf[i, [L.NF_M, L.NF_E, L.NF_M1, L.NF_M2]] *= V / nf[i, L.NF_V]
+                nf[i, L.NF_V] = V
+                if ci[c, L.CI_CASE] >= 0:  # crankcase volume is given at TDC
+                    k = ci[c, L.CI_CASE]
+                    Vk = nf[k, L.NF_V] - (V - cf[c, L.CF_VC])
+                    nf[k, [L.NF_M, L.NF_E, L.NF_M1, L.NF_M2]] *= Vk / nf[k, L.NF_V]
+                    nf[k, L.NF_V] = Vk
+
+        r = fluid.reaction
+        amb = np.zeros(9)
+        amb[8] = float(groups)
+        amb[0], amb[1] = self.p, self.T
+        amb[2] = self.p / (float(fluid.R()) * self.T)
+        amb[3] = self.flow_noise
+        amb[4] = r.afr if r else 14.6
+        amb[5] = self.octane
+        ox = fluid.components[0]
+        amb[6] = dict(ox.X).get("O2", 0.0) * 0.0319988 / ox.M
+        amb[7] = fluid.components[2].M
+        dis = DissociationTable(r.products).table if (r and len(ci)) else np.zeros((2, 2, 2))
+
+        modes = LOSS_MODES[self.loss_modes]
+        heat_gain = modes[1].copy()
+        if len(heat_gain):  # steady heat transfer uses Nu = 3.66; sound sees the limit 8 instead
+            heat_gain[0] += 8.0 - 3.66
+        modes = np.vstack([modes, heat_gain[None]])
+        Z = np.zeros((max(2 * modes.shape[1], 1), N))
+        for j in range(modes.shape[1]):
+            Z[j] = S[L.MOM] / S[L.RHO]
+            Z[modes.shape[1] + j] = S[L.TEM]
+
+        def arr(x, w, dt):
+            return np.array(x, dt).reshape(-1, w)
+
+        model = L.Model(
+            S=S, Z=Z, W=W, G=G, TH=fluid.table.copy(), DIS=dis, modes=modes.copy(), pipe_i=pipe_i,
+            ports_i=pi_, ports_f=pf, nodes_i=ni, nodes_f=nf, nk_list=np.array(flat, np.int64),
+            valves_i=vi, valves_f=vf, tabs=tabs, rad=arr(rad, L.NRAD, float), necks_i=ki, necks_f=kf,
+            cyl_i=ci, cyl_f=cf, crank=crank, ctrl=ctrl, ctrl_f=ctrl.copy(), perf_i=arr(hi, 2, np.int64),
+            perf_f=arr(hf, L.NHF, float), probes_i=np.zeros((0, 2), np.int64), probes_f=np.zeros((0, 1)),
+            react=np.array(react, np.int64), diag=np.zeros(L.ND), amb=amb,
+            hist=np.zeros((max(len(self.necks), 1), 4096)))
+        return model, sources, port_index
+
+
+def mixture_state(fluid: WorkingFluid, gas: Mixture | str | None):
+    """Mass fractions (Y1, Y2) that represent one of the fluid's own components."""
+    if gas is None:
+        return 0.0, 0.0
+    name = gas if isinstance(gas, str) else gas.name
+    if name not in fluid.names:
+        raise ValueError(f"'{name}' is not part of this simulation's gas ({', '.join(fluid.names)})")
+    i = fluid.names.index(name)
+    return (1.0 if i == 1 else 0.0), (1.0 if i == 2 else 0.0)

@@ -1,0 +1,33 @@
+name: Two-stroke 125 cc racer
+description: >
+  Piston-ported single with an expansion chamber. The diffuser sucks the fresh charge through the
+  cylinder and the baffle cone pushes it back in; it only works when the waves arrive on time, so
+  the engine wakes up around 9000 to 12000 rpm.
+engine:
+  type: two-stroke
+  cylinders: 1
+  bore: 54 mm
+  stroke: 54.5 mm
+  rod: 110 mm
+  compression_ratio: 14
+  crankcase_compression: 1.45
+  redline: 13000 rpm
+  idle: 2500 rpm
+  exhaust_port: {opens: 86 deg, width: 41 mm}
+  transfer_ports: {opens: 115 deg, width: 110 mm}
+  combustion: {lambda: 0.88, turbulence: 1.4}
+  octane: 100
+intake:
+  runner: {length: 110 mm, diameter: 38 mm}
+  throttle: 38 mm
+exhaust:
+  port: {length: 60 mm, diameter: 38 mm}
+  headers:
+    style: 4-1
+    primary:
+      profile: [[0 mm, 38 mm], [230 mm, 43 mm], [330 mm, 62 mm], [450 mm, 92 mm], [540 mm, 120 mm], [610 mm, 120 mm], [810 mm, 22 mm]]
+  system:
+    - pipe: {length: 200 mm, diameter: 22 mm}
+    - muffler: {type: absorptive, length: 200 mm, shell: 60 mm, core: 24 mm}
+    - pipe: {length: 30 mm, diameter: 24 mm}
+run: {rpm: 11000 rpm, throttle: 1.0}

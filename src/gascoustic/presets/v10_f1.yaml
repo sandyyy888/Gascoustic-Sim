@@ -1,0 +1,30 @@
+name: V10 3.0 L grand prix
+description: Early-2000s style racing V10. Individual trumpets, 5-into-1 headers, no silencer, 18 000 rpm.
+engine:
+  type: four-stroke
+  layout: v
+  cylinders: 10
+  bore: 96 mm
+  stroke: 41.4 mm
+  rod: 102 mm
+  compression_ratio: 13
+  firing_order: [1, 6, 5, 10, 2, 7, 3, 8, 4, 9]
+  banks: [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]]
+  redline: 18500 rpm
+  idle: 4500 rpm
+  inertia: 0.05 kgm2
+  intake_valves:  {count: 2, diameter: 40 mm, lift: 14.5 mm, opens: 45 deg, closes: 82 deg, cd: 0.88}
+  exhaust_valves: {count: 2, diameter: 31 mm, lift: 13 mm, opens: 78 deg, closes: 45 deg, cd: 0.84}
+  combustion: {lambda: 0.86, turbulence: 1.4}
+  friction: {constant: 0.3 bar, speed: 6500, speed_squared: 45}
+intake:
+  type: individual
+  runner: {length: 210 mm, diameter: 52 mm}
+  throttle: 55 mm
+exhaust:
+  port: {length: 50 mm, diameter: 45 mm}
+  headers: {style: 4-1, primary: {length: 430 mm, diameter: 50 mm}}
+  system:
+    - pipe: {length: 0.45 m, diameter: [82 mm, 95 mm]}
+run: {rpm: 15000 rpm, throttle: 1.0}
+simulation: {rate: 64 kHz}

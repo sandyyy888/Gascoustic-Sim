@@ -1,0 +1,33 @@
+name: V8 5.0 L cross-plane
+description: >
+  American-style V8. The cross-plane crank makes each bank fire unevenly (90-180-270-180 degrees),
+  which is what gives separate exhausts their burble. Open mufflers, one tailpipe per bank.
+engine:
+  type: four-stroke
+  layout: v
+  cylinders: 8
+  bore: 101.6 mm
+  stroke: 76.2 mm
+  rod: 130 mm
+  compression_ratio: 10
+  firing_order: [1, 8, 4, 3, 6, 5, 7, 2]
+  banks: [[1, 3, 5, 7], [2, 4, 6, 8]]
+  redline: 6500 rpm
+  idle: 750 rpm
+  intake_valves:  {count: 1, diameter: 51 mm, lift: 13 mm, opens: 25 deg, closes: 62 deg, cd: 0.74}
+  exhaust_valves: {count: 1, diameter: 40 mm, lift: 13 mm, opens: 68 deg, closes: 24 deg, cd: 0.72}
+  combustion: {lambda: 0.88, flame_travel: 1.1}
+intake:
+  runner: {length: 260 mm, diameter: 47 mm}
+  plenum: 4 L
+  throttle: 90 mm
+  duct: {length: 250 mm, diameter: 100 mm}
+  airbox: 0
+exhaust:
+  port: {length: 75 mm, diameter: 40 mm}
+  headers: {style: 4-1, primary: {length: 700 mm, diameter: 44 mm}}
+  system:
+    - pipe: {length: 1.1 m, diameter: 70 mm, bends: 60 deg}
+    - muffler: {type: chamber, length: 380 mm, shell: 180 mm, chambers: 2, tube: 63 mm, tube_length: 60 mm}
+    - pipe: {length: 1.2 m, diameter: 63 mm}
+run: {rpm: 2500 rpm, throttle: 1.0}
