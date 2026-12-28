@@ -58,8 +58,16 @@ critical enough to stop and ask.
 * **YAML files with units and spell-checking.** Readable, easy to share, and a typo is an error with a
   suggestion instead of a silently ignored line.
 * **What you place by hand is written into the file**, probes and drawn walls included.
-* **The engine is drawn like under a timing light**: complete cycles are captured and replayed in slow
-  motion, because at 3000 rpm the real motion is a blur. The sound stays in real time.
+* **Graphs, spectrum and figures refresh with every picture your screen can show**: 60, 120, 144 or
+  240 per second. The simulation delivers every sample of every probe in blocks of 5 ms (200 per
+  second), and the curves are drawn by a thread of their own, so menus and dialogs cannot slow them
+  down. The header shows the rate that is really reached. Measured on a computer *without* any
+  graphics chip: 240 per second on a 240 Hz screen, 0.7 ms of work per picture, and a moved slider
+  shows in the figures after 14 to 18 ms. A window cannot show more pictures than the screen: on a
+  60 Hz laptop display the limit is 60, and browsers reduce it further in battery-saving mode.
+* **The coloured machine view may be slow, the graphs may not.** The machine is redrawn about 16 times
+  per second from one captured cycle per second, replayed like under a timing light, because at
+  3000 rpm the real motion is a blur.
 * **Colour is reserved for the gas and the probes.** Blue is below, red above ambient pressure;
   everything made of metal is grey.
 * **Default microphone 0.5 m from the tailpipe at 45°**, the usual position for stationary exhaust
