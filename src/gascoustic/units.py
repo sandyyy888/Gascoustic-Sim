@@ -7,7 +7,7 @@ import re
 _G = 101325.0
 UNITS = {
     "length": {"m": 1, "mm": 1e-3, "cm": 1e-2, "um": 1e-6, "in": 0.0254, '"': 0.0254, "ft": 0.3048},
-    "area": {"m2": 1, "cm2": 1e-4, "mm2": 1e-6, "in2": 6.4516e-4},
+    "area": {"m2": 1, "cm2": 1e-4, "mm2": 1e-6, "in2": 6.4516e-4, "ft2": 0.09290304},
     "volume": {"m3": 1, "l": 1e-3, "dl": 1e-4, "ml": 1e-6, "cc": 1e-6, "cm3": 1e-6, "cuin": 1.6387064e-5, "ci": 1.6387064e-5},
     "pressure": {"pa": 1, "hpa": 100, "kpa": 1e3, "mpa": 1e6, "bar": 1e5, "mbar": 100, "psi": 6894.757,
                  "atm": _G, "torr": 133.322, "mmhg": 133.322, "inhg": 3386.39,
@@ -20,8 +20,13 @@ UNITS = {
     "frequency": {"hz": 1, "khz": 1e3},
     "rpm": {"rpm": 1, "1/min": 1},
     "torque": {"nm": 1, "n.m": 1, "lbft": 1.3558179, "lb-ft": 1.3558179},
-    "inertia": {"kgm2": 1, "kg.m2": 1, "kg m2": 1},
-    "mass": {"kg": 1, "g": 1e-3},
+    "inertia": {"kgm2": 1, "kg.m2": 1, "kg m2": 1, "gcm2": 1e-7, "g.cm2": 1e-7, "kgmm2": 1e-6},
+    "mass": {"kg": 1, "g": 1e-3, "lb": 0.45359237},
+    "force": {"n": 1, "kn": 1e3, "lbf": 4.4482216},
+    "stiffness": {"n/m": 1, "n/mm": 1e3, "kn/m": 1e3, "kn/mm": 1e6, "lbf/in": 175.12684},
+    "power": {"w": 1, "kw": 1e3, "ps": 735.49875, "hp": 745.69987, "bhp": 745.69987},
+    "flow": {"kg/s": 1, "g/s": 1e-3, "kg/h": 1 / 3600, "lb/min": 0.0075598728},
+    "conductance": {"w/k": 1},
     "resistivity": {"pa.s/m2": 1, "rayl/m": 1, "n.s/m4": 1},
     "number": {"%": 0.01},
 }
