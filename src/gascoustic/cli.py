@@ -332,6 +332,10 @@ def build_parser():
     v.add_argument("only", nargs="*", help="names of single checks")
     v.add_argument("--markdown", metavar="FILE", help="also write the results as tables")
     v.set_defaults(fn=cmd_validate)
+
+    from .studio.cli_tools import add_commands
+
+    add_commands(sub)
     return p
 
 
