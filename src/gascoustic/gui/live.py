@@ -353,6 +353,12 @@ class Live(threading.Thread):
 
         self._start_job(SweepJob(self, self.text, float(start), float(stop), float(step), float(rate)))
 
+    def do_tool(self, tool, args=None):
+        """Studies, optimiser, calibration, analysis, reports (see jobs_tools.py)."""
+        from .jobs_tools import start_tool
+
+        start_tool(self, str(tool), **(args or {}))
+
     def do_cancel(self):
         if self.job:
             self.job.cancel = True

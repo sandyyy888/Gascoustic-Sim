@@ -154,6 +154,12 @@ def png(rgb) -> bytes:
 def heat_map(z, x, y, xlabel="", ylabel="", title="", unit="", middle=None, w=520, h=330, limits=None, marks=(), xlog=False, lines=()) -> str:
     """A table z[y, x] as colours. middle: value that is neutral (diverging colours), otherwise light to dark."""
     z, x, y = np.asarray(z, float), np.asarray(x, float), np.asarray(y, float)
+    if z.size and min(z.shape) > 1:  # onto a fine regular grid, so that the picture fits the axes exactly
+        gx = np.geomspace(x[0], x[-1], max(len(x), 260)) if xlog else np.linspace(x[0], x[-1], max(len(x), 260))
+        gy = np.linspace(y[0], y[-1], max(len(y), 200))
+        z = np.array([np.interp(gx, x, row) for row in z])
+        z = np.array([np.interp(gy, y, col) for col in z.T]).T
+        x, y = gx, gy
     good = z[np.isfinite(z)]
     if not good.size:
         return line_chart([], title=title)

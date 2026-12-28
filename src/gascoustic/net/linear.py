@@ -233,7 +233,14 @@ class LinearResponse:
     def transmission_loss(self, f, inlet, outlet):
         """How much of the sound power entering at the end of pipe `inlet` does not arrive at the start of
         pipe `outlet`, in dB, with echo-free pipes on both sides. Independent of source and tailpipe."""
-        w = 2 * math.pi * np.asarray(f, float)
+        f = np.asarray(f, float)
+        if self.net.perforations and len(f) > 48:  # low frequencies need far fewer pieces of the perforated wall
+            o = np.argsort(f)
+            out = np.empty(len(f))
+            for part in np.array_split(o, math.ceil(len(f) / 48)):
+                out[part] = self.transmission_loss(f[part], inlet, outlet)
+            return out
+        w = 2 * math.pi * f
         a, b = self.net.get_pipe(inlet), self.net.get_pipe(outlet)
         inner = {n for n, d in self.net.nodes.items() if d["kind"] not in (L.N_ATMOSPHERE, L.N_WALL)}
         state = []
