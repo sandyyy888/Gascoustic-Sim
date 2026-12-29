@@ -19,7 +19,7 @@ class Record:
     probes: dict  # id -> array [n, 7]: p, T, rho, u, Y1, Y2, turbulence energy
     sources: np.ndarray  # [n_sources, n, 4]: volume flow out, exit velocity, density, temperature
     crank: np.ndarray  # [n, 3]: angle deg, rpm, gas torque of the main shaft
-    snaps: tuple | None = None  # (cells [k, 4, cell], nodes [k, 4, node], valves [k, valve], shafts [k, shaft])
+    snaps: tuple | None = None  # (cells [k, 5, cell], nodes [k, 4, node], valves [k, valve], shafts [k, shaft])
     mech: np.ndarray | None = None  # [5, n]: forces that shake the structure (gas, knock, valves, slap) and tones
 
     @property
@@ -111,7 +111,7 @@ class Simulation:
             # and it would compile the whole solver a second time
             q, ns = b - a, (b - a + snap_every - 1) // snap_every if snap_every else 0
             out = (np.zeros((len(self.probe_ids), q, L.PROBE_CH)), np.zeros((len(self.sources), q, L.SRC_CH)), np.zeros((q, 3)), np.zeros((L.NM, q)))
-            snaps = (np.zeros((ns, 4, m.S.shape[1]), np.float32), np.zeros((ns, 4, m.nodes_f.shape[0]), np.float32),
+            snaps = (np.zeros((ns, 5, m.S.shape[1]), np.float32), np.zeros((ns, 4, m.nodes_f.shape[0]), np.float32),
                      np.zeros((ns, m.valves_f.shape[0]), np.float32), np.zeros((ns, m.crank.shape[0]), np.float32))
             parts.append(out + snaps)
             k = _run(m, q, 1.0 / self.rate, self.cfl, self.net.mixing and self.scalars > 0, self.scalars, self.net.turbulence, *out, snap_every, *snaps)

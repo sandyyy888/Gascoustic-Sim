@@ -237,7 +237,7 @@ def excitation(m, f, fdt, out):
 
 @nb.njit(**FAST)
 def snapshot(m, cells, nodes):
-    """Store p, T, u, y1 of every cell and p, T, y1, V of every node (for the view of the machine)."""
+    """Store p, T, u, y1, k of every cell and p, T, y1, V of every node (for the view of the machine)."""
     S, nf = m.S, m.nodes_f
     for i in range(S.shape[1]):
         ri = 1.0 / S[RHO, i]
@@ -247,6 +247,7 @@ def snapshot(m, cells, nodes):
         cells[1, i] = S[TEM, i]
         cells[2, i] = S[MOM, i] * ri
         cells[3, i] = y1
+        cells[4, i] = S[TKE, i] * ri
     for n in range(nf.shape[0]):
         nodes[0, n], nodes[1, n], nodes[2, n], nodes[3, n] = nf[n, NF_P], nf[n, NF_T], nf[n, NF_Y1], nf[n, NF_V]
 

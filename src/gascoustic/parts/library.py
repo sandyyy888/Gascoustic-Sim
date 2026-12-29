@@ -402,10 +402,13 @@ def export() -> dict:
     from ..units import UNITS
     from .assemblies import ASSEMBLIES
 
+    def keep(v):  # drop what was not given, but not zeros: 0 == False in Python
+        return v is not None and v != "" and v is not False
+
     def clean(t):
         d = asdict(t)
-        d["params"] = [{k: v for k, v in p.items() if v not in (None, "", False)} | {"id": p["id"]} for p in d["params"]]
-        d["ports"] = [{k: v for k, v in p.items() if v not in (None, "", False)} | {"at": p["at"], "dir": p["dir"]} for p in d["ports"]]
+        d["params"] = [{k: v for k, v in p.items() if keep(v) or (k == "default" and v is False)} for p in d["params"]]
+        d["ports"] = [{k: v for k, v in p.items() if keep(v)} for p in d["ports"]]
         return d
 
     return {"categories": [{"id": i, "title": t, "types": [k for k, v in TYPES.items() if v.category == i]} for i, t in CATEGORIES],

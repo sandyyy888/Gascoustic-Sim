@@ -48,7 +48,7 @@ async def guard(request, handler):
 
 
 async def websocket(request):
-    ws = web.WebSocketResponse(max_msg_size=4 << 20, heartbeat=20, compress=False)  # same computer: packing only costs time
+    ws = web.WebSocketResponse(max_msg_size=8 << 20, heartbeat=20, compress=False)  # same computer: packing only costs time
     await ws.prepare(request)
     app = request.app
     q: asyncio.Queue = asyncio.Queue(maxsize=800)

@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 
 from ..units import ConfigError, Spec, parse
+from .library import TYPES
+from .model import read_value
 
 STANDARD_ORDERS = {
     ("inline", 1): [1], ("inline", 2): [1, 2], ("inline", 3): [1, 3, 2], ("inline", 4): [1, 3, 4, 2],
@@ -598,6 +600,14 @@ def expand(raw: dict) -> dict:
     sim = dict(out.get("simulation") or {})
     sim.setdefault("tolerance", x.tol)
     out["simulation"] = sim
+    for body in x.parts.values():  # what the library would choose anyway only clutters the file
+        for q in TYPES[body["type"]].params:
+            if q.id in body and q.default is not None and q.dim != "table":
+                try:
+                    if read_value(q, body[q.id], {}) == q.default:
+                        del body[q.id]
+                except ConfigError:
+                    pass
     out["parts"] = {**x.parts, **(raw.get("parts") or {})}
     out["pipes"] = {**x.pipes, **(raw.get("pipes") or {})}
     out["links"] = x.links + (raw.get("links") or [])

@@ -15,7 +15,7 @@ from ..units import UNITS, ConfigError, parse
 from .library import PIPE, TYPES, PartType
 
 TOP = {"name", "description", "ambient", "fuel", "gas", "octane", "variables", "parts", "pipes", "links", "probes", "microphones", "run",
-       "simulation", "automation", "notes", "score", "drawing"}
+       "simulation", "automation", "notes", "score", "comments"}
 DRAWING = {"type", "at", "turn", "flip", "size", "label", "group", "locked"}
 
 
@@ -406,6 +406,8 @@ class Model:
             return Place("free")
         ports = {p.id for p in self.parts[pid].type.ports}
         if port not in ports:
+            if not port and key == "link":
+                return Place("port", pid, "")  # the part as a whole, for sensors
             if not port and len(ports) == 1:
                 port = next(iter(ports))
             else:
@@ -443,11 +445,11 @@ class Model:
                     used.setdefault(q.key, []).append(id)
         good = []
         for a, b in self.links:
-            ka, kb = (self.port(q).kind if q.kind == "port" else "place" for q in (a, b))
+            ka, kb = ("place" if q.kind != "port" else self.port(q).kind if q.port else "part" for q in (a, b))
             if ka == "place" and kb == "place":
                 self.error(f"a link cannot join two pipes ('{a.id}' and '{b.id}'); use a junction", a.id)
                 continue
-            if kb == "mount" and ka != "mount" or ka == "place" or (ka == "signal" and kb == "signal" and self.port(a).io == "in"):
+            if kb == "mount" and ka != "mount" or ka in ("place", "part") or (ka == "signal" and kb == "signal" and self.port(a).io == "in"):
                 a, b, ka, kb = b, a, kb, ka
             ok = ((ka == kb == "gas") or (ka == kb == "shaft") or (ka == "gas" and kb == "place") or (ka == "mount" and kb != "signal")
                   or (ka == kb == "signal" and self.port(a).io == "out" and self.port(b).io == "in"))
