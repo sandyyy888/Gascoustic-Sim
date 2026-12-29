@@ -224,6 +224,9 @@ a dyno run, use *Fit to measurements*; then absolute figures become useful too.
 (nitrogen oxides are an estimate, good to a factor of about 1.5). No program built on pipes and volumes replaces a test bench, and results
 must not be used where people's safety depends on them.
 
+**Sound of a real engine.** For a 125 cc motorcycle engine measured by A. D. Jones and G. L. Brown (NASA report, 1981), the overall loudness 5 m away came out 2 to 7 dB too high with the load guessed, and
+within 1 to 4 dB once the load matched the measured cylinder pressure. The pressure waves in the pipe were then within 4 % at seven of eight places. Single frequency bands can be 5 to 15 dB off.
+
 All numbers: [docs/VALIDATION.md](docs/VALIDATION.md). All models and limits: [docs/PHYSICS.md](docs/PHYSICS.md).
 
 ## When something goes wrong

@@ -1,0 +1,44 @@
+PREDICTION, full throttle assumed
+
+short: cylinder at opening 584 kPa (measured 290), torque 14.8 Nm
+  0.10 m: highest 126 (measured 117), lowest 83 (86) kPa; first peak after 1.2 ms (0.9)
+  sound: peak 15.5 Pa (12); overall 105.7 dB (98.8)
+  third octaves, simulated minus measured: 63:+8 80:+3 100:+0 125:+2 160:+0 200:+0 250:+14 315:+9 400:+13 500:+7 630:+5 800:+2 1000:-5 1250:-3 1600:+2 2000:+3 2500:+6 3150:-6
+  bands within 15 dB of the loudest: mean +3.6 dB, typical deviation 6.6 dB
+
+long: cylinder at opening 560 kPa (measured 350), torque 14.4 Nm
+  0.10 m: highest 122 (measured 116.5), lowest 81 (75.5) kPa; first peak after 0.8 ms (0.7)
+  0.84 m: highest 118 (measured 115), lowest 89 (89) kPa; first peak after 1.8 ms (2)
+  1.12 m: highest 125 (measured 109), lowest 92 (97) kPa; first peak after 2.2 ms (2.6)
+
+chamber: cylinder at opening 581 kPa (measured 300), torque 14.1 Nm
+  0.10 m: highest 127 (measured 113), lowest 89 (89) kPa; first peak after 0.6 ms (0.9)
+  0.34 m: highest 119 (measured 114.5), lowest 93 (90) kPa; first peak after 0.8 ms (1.2)
+  0.87 m: highest 115 (measured 108), lowest 96 (95) kPa; first peak after 2.1 ms (2.9)
+  1.17 m: highest 124 (measured 114), lowest 95 (91) kPa; first peak after 1.9 ms (2.6)
+  sound: peak 9.0 Pa (6); overall 93.8 dB (91.9)
+  third octaves, simulated minus measured: 63:+9 80:+8 100:-9 125:+6 160:-1 200:-8 250:-1 315:+4 400:-2 500:-8 630:+1 800:+1 1000:-3 1250:-6 1600:-2 2000:+5 2500:+4 3150:-4
+  bands within 15 dB of the loudest: mean -0.2 dB, typical deviation 5.0 dB
+
+
+SECOND STEP, throttle set to the measured cylinder pressure
+
+short, throttle 10 %: cylinder at opening 295 kPa (measured 290), torque 3.8 Nm
+  0.10 m: highest 115 (measured 117), lowest 90 (86) kPa; first peak after 0.9 ms (0.9)
+  sound: peak 6.9 Pa (12); overall 99.9 dB (98.8)
+  third octaves, simulated minus measured: 63:-3 80:-8 100:-6 125:-5 160:-7 200:-4 250:+7 315:+4 400:+5 500:+4 630:-0 800:-1 1000:-9 1250:-9 1600:-3 2000:-8 2500:+0 3150:-15
+  bands within 15 dB of the loudest: mean -2.8 dB, typical deviation 6.6 dB
+
+long, throttle 18 %: cylinder at opening 352 kPa (measured 350), torque 7.3 Nm
+  0.10 m: highest 112 (measured 116.5), lowest 89 (75.5) kPa; first peak after 0.9 ms (0.7)
+  0.84 m: highest 116 (measured 115), lowest 94 (89) kPa; first peak after 2.0 ms (2)
+  1.12 m: highest 118 (measured 109), lowest 91 (97) kPa; first peak after 2.5 ms (2.6)
+
+chamber, throttle 12 %: cylinder at opening 300 kPa (measured 300), torque 4.2 Nm
+  0.10 m: highest 117 (measured 113), lowest 93 (89) kPa; first peak after 0.9 ms (0.9)
+  0.34 m: highest 111 (measured 114.5), lowest 95 (90) kPa; first peak after 1.2 ms (1.2)
+  0.87 m: highest 108 (measured 108), lowest 98 (95) kPa; first peak after 2.5 ms (2.9)
+  1.17 m: highest 113 (measured 114), lowest 93 (91) kPa; first peak after 2.6 ms (2.6)
+  sound: peak 2.8 Pa (6); overall 88.2 dB (91.9)
+  third octaves, simulated minus measured: 63:-0 80:-1 100:-10 125:-4 160:-10 200:-8 250:-2 315:-3 400:-5 500:-7 630:-3 800:+4 1000:+0 1250:-10 1600:-5 2000:-1 2500:-3 3150:-13
+  bands within 15 dB of the loudest: mean -4.1 dB, typical deviation 5.8 dB

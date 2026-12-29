@@ -392,9 +392,38 @@ another valve size (42 mm) elsewhere, and his cam curve is borrowed from the Vol
 
 After the test one effect was added that the model lacked and that is known from the literature: intake ports in the hot head warm the charge twice as fast as a pipe. It lowers the torque by 1.3 %. Nothing was tuned.
 
+## Exhaust noise and pressure waves of a real motorcycle engine
+
+A. D. Jones and G. L. Brown measured a Suzuki TS125 (two-stroke, 123 cc) with three exhausts: pressure at up to four places along the pipe and the noise 5 m away (*Determination of two-stroke engine
+exhaust noise by the method of characteristics*, NASA TM-84061, 1981, <https://ntrs.nasa.gov/citations/19820005954>). Model, assumptions and numbers are in `validation/noise`.
+
+The prediction was stored before the measured curves were looked at; only three peak values of the sound were known from the text. The solver was not changed. The paper says "high load", which was taken as full throttle.
+Its figures then showed that the cylinder held only 290 to 350 kPa when the exhaust opened, half of the simulated 560 to 584 kPa: the real engine worked much less hard. So there is a **second step** in
+which only the throttle was changed until this pressure agreed. That step is no longer blind.
+
+| 4000 rpm | Measured | Prediction, full throttle | Second step, same cylinder pressure |
+| --- | ---: | ---: | ---: |
+| 0.4 m pipe: overall level at 5 m | 98.8 dB | 105.7 dB | 99.9 dB |
+| 0.4 m pipe: highest sound pressure | 12 Pa | 15.5 Pa | 6.9 Pa |
+| Tuned chamber: overall level at 5 m | 91.9 dB | 93.8 dB | 88.2 dB |
+| Tuned chamber: highest sound pressure | 6 Pa | 9.0 Pa | 2.8 Pa |
+| Highest pressure in the pipes, eight places | 108 to 117 kPa | 3 to 15 % too high | from 4 % too low to 8 % too high |
+| First wave arrives (chamber, four places) | 0.9, 1.2, 2.9, 2.6 ms | 0.6, 0.8, 2.1, 1.9 ms | 0.9, 1.2, 2.5, 2.6 ms |
+
+What this shows:
+
+* **Waves in the pipe are good.** With the right load, seven of eight pressure peaks are within 4 % and most arrive within 0.1 ms. The exception is the end of the 1.3 m pipe (118 instead of 109 kPa); the
+  authors' own calculation is too high there as well.
+* **Overall loudness is right within about 1 to 4 dB** with the right load, and 2 to 7 dB too loud when the load is guessed.
+* **Single third-octave bands are much less certain**: typically 5 to 7 dB off among the loud bands, at worst about 15 dB.
+* **The sharp crack is too weak** in the second step: about half of the measured peak. At full throttle it is too strong. The simulated pulse is probably too round at small load; the cause was not found.
+* The 1.3 m pipe at 6000 rpm and "light load" cannot be judged: between 15 and 40 % throttle the predicted peak goes from 9.7 to 18.7 Pa (measured 22), and the load is not published.
+
+Nothing was tuned to these results.
+
 ## What has not been compared
 
-No sound recording of a real car was available, and nothing was compared with an engine on our own test bench. The best next step for a real
+No sound recording of a real car was available, only the published spectra of the motorcycle engine above, and nothing was compared with an engine on our own test bench. The best next step for a real
 engine: enter its true dimensions, compare torque with a measured curve, then adjust `turbulence`,
 `efficiency`, valve `cd` and `friction` until they meet. A recording made 0.5 m from the tailpipe
 would show how much of the real sound comes from the gas and how much from the machine around it.
