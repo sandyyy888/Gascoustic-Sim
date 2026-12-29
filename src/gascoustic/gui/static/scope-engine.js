@@ -320,7 +320,7 @@ export class ScopeEngine {
   }
 
   axis(r, quantity, given, lo, hi, now, rows) { // limits in shown units; they move in steps, so that the grid stands still
-    const S = scaleFor(quantity, lo, hi, given), min = (FLOOR[quantity] ?? 1e-6) * S.k; let a = lo * S.k + S.o, b = hi * S.k + S.o; const x = r.axis;
+    const S = scaleFor(quantity, lo, hi, given), min = (FLOOR[quantity] ?? Math.max(1e-6, 1e-3 * Math.abs(hi))) * S.k; let a = lo * S.k + S.o, b = hi * S.k + S.o; const x = r.axis;
     if (r.fixed) { if (x) return false; [a, b] = r.fixed; const st = niceStep((b - a) / rows), T = []; for (let k = Math.ceil(a / st - 1e-9); k * st <= b + 1e-9 * st; k++) T.push(k * st); r.axis = { a, b, ticks: T, ...S }; return true; }
     if (b - a < min) { const m = (a + b) / 2; a = m - min / 2; b = m + min / 2; }
     if (x && x.unit === S.unit && a >= x.a && b <= x.b) { if (b - a > 0.42 * (x.b - x.a)) r.small = now; if (now - r.small < 1500) return false; }
