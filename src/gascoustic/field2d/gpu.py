@@ -6,7 +6,10 @@ from importlib import resources
 
 import numpy as np
 
+from .cpu import AXIS, EVERY, OPEN
+
 MAX_BATCH = 64
+PARAMS = 176  # bytes of the uniform block
 SLOT = 256  # uniform buffer offsets must be multiples of 256 bytes
 
 
@@ -38,7 +41,8 @@ class GpuBackend:
     def __init__(self, s, allow_software=False):
         import wgpu
 
-        raise RuntimeError("the graphics version is being rebuilt")
+        if len(s.cells.table):
+            raise RuntimeError("slanted walls are calculated on the processor ('smooth_walls: false' in the file allows the graphics card, with stair steps)")
         self.s, self.w = s, wgpu
         adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
         if adapter is None:
@@ -48,7 +52,7 @@ class GpuBackend:
             raise RuntimeError("only a software renderer is available")
         self.device_name = info.get("device") or "GPU"
         n, nf = s.nx * s.ny, (s.nx + 1) * (s.ny + 1)
-        need = 6 * nf * 4
+        need = 7 * nf * 4
         lim = adapter.limits
         if need > lim["max-storage-buffer-binding-size"]:
             raise RuntimeError("the field is too large for this graphics adapter")
@@ -76,25 +80,25 @@ class GpuBackend:
         kinds = [None, rw, rw, ro, ro, ro, ro, rw, rw]
         layout = d.create_bind_group_layout(entries=[
             {"binding": i, "visibility": C, "buffer": {"type": k} if k else
-             {"type": wgpu.BufferBindingType.uniform, "has_dynamic_offset": True, "min_binding_size": 64}} for i, k in enumerate(kinds)])
+             {"type": wgpu.BufferBindingType.uniform, "has_dynamic_offset": True, "min_binding_size": PARAMS}} for i, k in enumerate(kinds)])
         pl = d.create_pipeline_layout(bind_group_layouts=[layout])
-        self.pipe = {e: d.create_compute_pipeline(layout=pl, compute={"module": mod, "entry_point": e}) for e in ("flux", "update", "sample")}
+        self.pipe = {e: d.create_compute_pipeline(layout=pl, compute={"module": mod, "entry_point": e}) for e in ("flux", "update", "sample", "prepare", "viscosity", "spread")}
         bufs = [None, self.bU, self.bF, self.bM, self.bS, self.bD, self.bProbe, self.bOut, self.bMax]
         self.group = d.create_bind_group(layout=layout, entries=[
-            {"binding": i, "resource": {"buffer": b, "offset": 0, "size": b.size} if b else {"buffer": self.bP, "offset": 0, "size": 64}}
+            {"binding": i, "resource": {"buffer": b, "offset": 0, "size": b.size} if b else {"buffer": self.bP, "offset": 0, "size": PARAMS}}
             for i, b in enumerate(bufs)])
-        self.set_mask(s.mask)
+        self.set_mask()
         rate = s.damping_rate if s.damping_rate is not None else np.zeros((s.ny, s.nx))
         d.queue.write_buffer(self.bD, 0, rate.astype(np.float32).tobytes())
-        self.flip = False
+        self.flip, self.count = False, 0
         self.speed = s.c0
 
     @property
     def device(self):
         return f"GPU, {self.device_name}"
 
-    def set_mask(self, mask):
-        self.dev.queue.write_buffer(self.bM, 0, wall_codes(mask, self.s.bc).tobytes())
+    def set_mask(self):
+        self.dev.queue.write_buffer(self.bM, 0, wall_codes(self.s.mask, self.s.bc).tobytes())
 
     def upload(self, U):
         self.dev.queue.write_buffer(self.bU, 0, np.asarray(U, np.float32).tobytes())
@@ -110,11 +114,11 @@ class GpuBackend:
 
     def save(self):
         self._copy(self.bU, self.bSave)
-        self.saved_flip = self.flip
+        self.saved_flip = self.flip, self.count
 
     def restore(self):
         self._copy(self.bSave, self.bU)
-        self.flip = self.saved_flip
+        self.flip, self.count = self.saved_flip
 
     def advance(self, dt, sources, probes, damping):
         s, q = self.s, self.dev.queue
@@ -126,11 +130,16 @@ class GpuBackend:
             q.write_buffer(self.bProbe, 0, np.array([j * s.nx + i for i, j in probes[:np_]], np.uint32).tobytes())
         q.write_buffer(self.bMax, 0, bytes(4))
         par = bytearray(SLOT * 2 * n)
+        every = max(1, min(EVERY, int(0.08 * s.dx**2 * s.rho0 / max(s.mu * dt, 1e-30))))
+        walls = 0 if s.slip else 256
+        for side, bc in enumerate(s.bc):
+            walls |= (0 if bc == OPEN else 1 if bc == AXIS or s.slip else 2) << (2 * side)
+        fl = (1 if s.axisymmetric else 0) | (8 if s.bc[2] == AXIS else 0) | (16 if s.gas.two else 0) | (32 if s.les > 0 else 0)
         for k in range(n):
             for h, dr in enumerate((1, 0) if self.flip else (0, 1)):
-                fl = (1 if s.axisymmetric else 0) | (2 if s.slip else 0) | (4 if h == 1 and damping is not None else 0) | (8 if s.bc[2] == 2 else 0)
-                struct.pack_into("<iiiI8ffIII", par, SLOT * (2 * k + h), s.nx, s.ny, dr, fl, s.gamma, s.rho0, s.p0, dt / s.dx,
-                                 s.dx, s.y0, s.mu / s.dx, s.kappa / s.dx, dt, k, np_, self.nsrc)
+                struct.pack_into("<iiiI4fIIII4f", par, SLOT * (2 * k + h), s.nx, s.ny, dr, fl | (4 if h == 1 and damping is not None else 0), dt / s.dx, s.dx, s.y0, dt,
+                                 k, np_, self.nsrc, walls, *s.wind, every * dt / s.dx**2, s.les)
+                par[SLOT * (2 * k + h) + 64:SLOT * (2 * k + h) + PARAMS] = s.gas.table.tobytes()
             self.flip = not self.flip
         q.write_buffer(self.bP, 0, bytes(par))
         e = self.dev.create_command_encoder()
@@ -143,6 +152,11 @@ class GpuBackend:
                 c.dispatch_workgroups(gx, gy)
                 c.set_pipeline(self.pipe["update"])
                 c.dispatch_workgroups(gx, gy)
+            self.count += 1
+            if s.mu > 0 and self.count % every == 0:
+                for e_ in ("prepare", "viscosity", "spread"):
+                    c.set_pipeline(self.pipe[e_])
+                    c.dispatch_workgroups(gx, gy)
             if np_:
                 c.set_pipeline(self.pipe["sample"])
                 c.dispatch_workgroups((np_ + 15) // 16)
