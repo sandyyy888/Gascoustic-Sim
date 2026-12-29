@@ -48,37 +48,44 @@ def polygon_distance(X, Y, P):
 
 
 class Walls:
-    """Signed distance to the nearest wall, positive in the gas, in cells: at all corners (phi) and in the
-    middle of the cells (mid). A shape is a function distance(X, Y) in metres, negative inside."""
+    """Signed distance to the nearest wall at all cell corners, positive in the gas, in cells. The same at
+    four points right around each corner tells a wall from a mere seam between two regions of gas. A shape
+    is a function distance(X, Y) in metres, negative inside."""
+
+    BESIDE = ((-0.02, -0.02), (0.02, -0.02), (-0.02, 0.02), (0.02, 0.02))
 
     def __init__(self, x0, y0, dx, nx, ny):
         self.dx = dx
         self.X, self.Y = np.meshgrid(x0 + np.arange(nx + 1) * dx, y0 + np.arange(ny + 1) * dx)
-        self.Xm, self.Ym = np.meshgrid(x0 + (np.arange(nx) + 0.5) * dx, y0 + (np.arange(ny) + 0.5) * dx)
-        self.phi, self.mid = np.full((ny + 1, nx + 1), 1e3), np.full((ny, nx), 1e3)
+        self.phi, self.near = np.full((ny + 1, nx + 1), 1e3), np.full((4, ny + 1, nx + 1), 1e3)
 
     def copy(self):
         w = object.__new__(Walls)
         w.__dict__.update(self.__dict__)
-        w.phi, w.mid = self.phi.copy(), self.mid.copy()
+        w.phi, w.near = self.phi.copy(), self.near.copy()
         return w
 
+    def _change(self, distance, best):
+        self.phi = best(self.phi, distance(self.X, self.Y) / self.dx)
+        for q, (a, b) in enumerate(self.BESIDE):
+            self.near[q] = best(self.near[q], distance(self.X + a * self.dx, self.Y + b * self.dx) / self.dx)
+
     def add(self, distance):
-        self.phi, self.mid = np.minimum(self.phi, distance(self.X, self.Y) / self.dx), np.minimum(self.mid, distance(self.Xm, self.Ym) / self.dx)
+        self._change(distance, np.minimum)
 
     def carve(self, distance):
-        self.phi, self.mid = np.maximum(self.phi, -distance(self.X, self.Y) / self.dx), np.maximum(self.mid, -distance(self.Xm, self.Ym) / self.dx)
+        self._change(lambda X, Y: -distance(X, Y), np.maximum)
 
     def stroke(self, pts, width, solid):
         (self.add if solid else self.carve)(lambda X, Y: line_distance(X, Y, pts, width / 2 + 3 * self.dx) - width / 2)
 
     def cells(self, y0=0.0, axisymmetric=False):
-        """Regions of gas that merely touch belong together: a corner on the seam, with gas in the middle of
-        all cells around it, is no wall."""
-        m = np.pad(self.mid, 1, mode="edge")
-        around = np.minimum(np.minimum(m[:-1, :-1], m[1:, :-1]), np.minimum(m[:-1, 1:], m[1:, 1:]))
-        seam = (np.abs(self.phi) < SNAP) & (around > 0.2)
-        return Cells(np.where(seam, 0.5, self.phi), y0 / self.dx if axisymmetric else None)
+        """Regions of gas that merely touch belong together. On their seam the distance comes from the
+        corners on both sides of it."""
+        p = np.pad(self.phi, 1, mode="edge")
+        seam = (np.abs(self.phi) < SNAP) & (self.near.min(0) > 0)
+        across = np.maximum(np.minimum(p[1:-1, :-2], p[1:-1, 2:]), np.minimum(p[:-2, 1:-1], p[2:, 1:-1]))
+        return Cells(np.where(seam, np.maximum(across, 0.05), self.phi), y0 / self.dx if axisymmetric else None)
 
 
 class Cells:

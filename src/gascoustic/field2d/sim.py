@@ -295,7 +295,7 @@ class FieldSim:
             f = w.phi
             full = 0.25 * (f[:-1, :-1] + f[1:, :-1] + f[:-1, 1:] + f[1:, 1:]) <= 0
             e = np.pad(full, 1, mode="edge")
-            w.mid = np.where(full, -0.5, 0.5)
+            w.near[:] = -1.0
             w.phi = np.where(e[:-1, :-1] | e[1:, :-1] | e[:-1, 1:] | e[1:, 1:], 0.0, 1.0)
             w.phi[(e[:-1, :-1] & e[1:, :-1] & e[:-1, 1:] & e[1:, 1:])] = -1.0
         return w.cells(self.y0, self.axisymmetric)

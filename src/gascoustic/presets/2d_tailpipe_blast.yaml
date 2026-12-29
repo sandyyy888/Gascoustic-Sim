@@ -1,6 +1,6 @@
 name: "Tailpipe blast: shock and vortex ring"
 description: >
-  Hot gas at 2.5 bar is let go inside an open pipe. A shock leaves the end, a wave of suction runs
+  Hot burned gas at 2.5 bar is let go inside an open pipe. A shock leaves the end, a wave of suction runs
   back in, and the gas rolls up into a ring. Axisymmetric, so this is truly three-dimensional.
 gas: air
 field:
@@ -8,6 +8,7 @@ field:
   y: [0 mm, 90 mm]
   cell: 0.5 mm
   axisymmetric: true
+  source_gas: {N2: 0.73, CO2: 0.13, H2O: 0.14}      # burned gas
   walls:
     - {x: [0 mm, 90 mm], y: [20 mm, 23 mm]}
   borders: {left: open, right: open, top: open, bottom: axis}
