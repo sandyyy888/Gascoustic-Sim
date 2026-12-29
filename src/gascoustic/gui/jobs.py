@@ -61,7 +61,7 @@ class RenderJob(Job):
         s = Session(p, self.rate)
         for k, v in self.controls.items():
             s.sim.set(k, v, now=True)
-        engine = len(s.sim.model.cyl_i) > 0
+        engine = p.kind == "engine"
         if engine:
             rpm = self.a or self.controls.get("rpm", 3000.0)
             s.sim.set("rpm", rpm, now=True)

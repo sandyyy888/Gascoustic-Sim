@@ -12,6 +12,9 @@ from .._jit import FAST, INLINE
 from .layout import *  # noqa: F401,F403
 
 
+HOUSING = 400.0  # K, metal of a blower at work
+
+
 @nb.njit(**FAST)
 def orifice_mdot(cda, pu, Tu, R, cp, pd):
     """Quasi-steady compressible nozzle flow from stagnation (pu, Tu) to static pressure pd."""
@@ -72,7 +75,8 @@ def compressor(m, k, t, dt):
     if tf[t, TF_WHINE] > 0.0:
         ph = tf[t, TF_PHASE] + om * dt / (2.0 * pi)
         tf[t, TF_PHASE] = ph - np.floor(ph)
-    return (pr - 1.0) * pa, sl * pa * fl
+    awake = min(om / (0.01 * tf[t, TF_NMAX]), 1.0)  # a wheel at rest pushes nothing
+    return (pr - 1.0) * pa * (awake if pr > 1.0 else 1.0), sl * pa * fl
 
 
 @nb.njit(**FAST)
@@ -103,7 +107,7 @@ def turbine(m, k, t, pu, pd, Tu, R, cp):
     kap = max(pu - pd, 1.0) / (flow * flow) if pu - pd > 1.0 else 0.6 * R * Tu / (pd * area * area)
     c0 = sqrt(max(2.0 * cp * Tu * (1.0 - exp(-R / cp * log(max(er, 1.0)))), 1.0))
     z = om * tf[t, TF_R] / (0.7 * c0)
-    eff = max(eta * (2.0 - z) * z, -0.3)
+    eff = eta * (2.0 - min(z, 2.4)) * z  # beyond twice the best speed the wheel drives the gas
     md = max(kf[k, KF_MDOT], 0.0)
     kf[k, KF_DH] = -eff * 0.5 * c0 * c0 if md > 0.0 else 0.0
     tq = md * c0 * tf[t, TF_R] * eta * (2.0 - min(z, 2.4)) / 1.4 * tf[t, TF_MECH]
@@ -133,6 +137,7 @@ def blower(m, k, t, dt):
     ripple = 1.0 + tf[t, TF_PULS] * miss * (1.0 - 6.0 * exp(-6.0 * s) + 0.0149)  # zero mean over a pulse
     leak = tf[t, TF_LEAK] * sqrt(rho)
     root = sqrt(abs(dp) + 50.0)
+    leak *= 1.0 + 30.0 * max(pb / pa - 3.0, 0.0)  # rotors bend and gaps open when somebody closes the outlet
     back = leak * dp / root
     slope = leak * (abs(dp) * 0.5 + 50.0) / (root * root * root)  # d(back)/d(dp)
     md = rho * tf[t, TF_VD] * n * ripple - back
@@ -143,7 +148,11 @@ def blower(m, k, t, dt):
     g1 = R / cp
     pi_ = tf[t, TF_PINT]
     work = pa * tf[t, TF_VD] * ((exp(g1 * log(pi_)) - 1.0) / g1) + (pb - pi_ * pa) * tf[t, TF_VD] * exp((g1 - 1.0) * log(pi_))
-    kf[k, KF_DH] = max(work, 0.0) * n / max(abs(md), 0.2 * rho * tf[t, TF_VD] * n + 1e-6)
+    # Work per kg, given to whatever comes out. Gas that lingers takes on the temperature of the housing.
+    full = rho * tf[t, TF_VD] * n + 1e-6
+    dh = max(work, 0.0) * n / max(md, 0.3 * full) if md > 0.0 else 0.0
+    hot = cp * ((Ta if md > 0.0 else nf[b, NF_T]) - HOUSING) + dh
+    kf[k, KF_DH] = dh - max(hot, 0.0) * (1.0 - exp(-0.05 * full / max(abs(md), 1e-3 * full)))
     tq = max(work, 0.0) / (2.0 * pi) / tf[t, TF_MECH]
     if r >= 0:
         x[r, X_TEXT] -= tq * tf[t, TF_RATIO]

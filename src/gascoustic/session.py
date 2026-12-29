@@ -187,7 +187,7 @@ class Session:
     def engine(self):
         """Performance figures of the last complete cycle, averaged over the cylinders."""
         m = self.sim.model
-        if not len(m.cyl_f):
+        if self.project.kind != "engine":
             return None
         cf, x = m.cyl_f, m.crank[0]
 

@@ -282,7 +282,7 @@ def read_value(p, raw, env, where=""):
         x = parse(raw, "number" if p.dim == "count" else p.dim, p.label)
     if p.dim == "count":
         x = int(round(x))
-    if p.lo is not None and x < p.lo * (1 - 1e-9) - 1e-15 or p.hi is not None and x > p.hi * (1 + 1e-9):
+    if p.lo is not None and x < p.lo - 1e-9 * abs(p.lo) - 1e-15 or p.hi is not None and x > p.hi + 1e-9 * abs(p.hi):
         lo, hi = (shown(q, p.unit, p.dim) if q is not None else "" for q in (p.lo, p.hi))
         raise ConfigError(f"{shown(x, p.unit, p.dim)} is outside the possible range, {lo} to {hi}")
     return x
@@ -456,6 +456,9 @@ class Model:
             if not ok:
                 self.error(f"'{a.id}.{a.port}' ({ka}) does not fit '{b.id}{'.' + b.port if b.port else ''}' ({kb})", a.id, a.port)
                 continue
+            if ka == kb == "signal" and (a.port == "valves") != (b.port == "cam"):
+                self.error(f"'{a.id}.{a.port}' does not fit '{b.id}.{b.port}': only a camshaft moves valves, and it moves nothing else", a.id, a.port)
+                continue
             if a.key == b.key:
                 self.error(f"'{a.id}' is linked to itself", a.id, a.port)
                 continue
@@ -465,6 +468,8 @@ class Model:
                     used.setdefault(q.key, []).append("a link")
         self.links = good
         for (id, port), who in used.items():
+            if not port:  # a sensor on a part as a whole
+                continue
             q = next(p for p in self.parts[id].type.ports if p.id == port)
             if len(who) > 1 and not q.many and q.kind == "signal" and q.io == "in":
                 self.error(f"'{id}.{port}' receives {len(who)} signals; it can follow only one", id, port)

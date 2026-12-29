@@ -59,6 +59,38 @@ def ghosts(m):
 
 
 @nb.njit(**FAST)
+def floors(m):
+    """Repair cells that have run into the validity limits of the model, and count them."""
+    S, G, W = m.S, m.G, m.W
+    bad = 0
+    mach = 0.0
+    tmax = 0.0
+    for i in range(S.shape[1]):
+        if G[G_IV, i] <= 0.0:
+            continue
+        if S[RHO, i] < 1e-5:
+            f = 1e-5 / max(S[RHO, i], 1e-12)
+            for v in (RHO, MOM, ENE, SP1, SP2, TKE):
+                S[v, i] *= f
+            bad += 1
+        if S[TEM, i] <= 60.5:  # reset the energy to match the floor temperature
+            ri = 1.0 / S[RHO, i]
+            u = S[MOM, i] * ri
+            _, _, e = flow.gas(m.TH, 61.0, S[SP1, i] * ri, S[SP2, i] * ri)
+            S[ENE, i] = S[RHO, i] * (e + 0.5 * u * u)
+            S[TEM, i] = 61.0
+            bad += 1
+        S[SP1, i] = min(max(S[SP1, i], 0.0), S[RHO, i])
+        S[SP2, i] = min(max(S[SP2, i], 0.0), S[RHO, i])
+        S[TKE, i] = min(max(S[TKE, i], 0.0), S[RHO, i] * 1e5)
+        mach = max(mach, abs(W[W_U, i]) / W[W_C, i])
+        tmax = max(tmax, S[TEM, i])
+    m.diag[D_FLOOR] += bad
+    m.diag[D_MAXMACH] = max(mach, m.diag[D_MAXMACH] * 0.9999)
+    m.diag[D_MAXT] = tmax
+
+
+@nb.njit(**FAST)
 def advance(m, dt, mixing, nsc, turbulent):
     """One time step of the whole network.
 
@@ -68,6 +100,13 @@ def advance(m, dt, mixing, nsc, turbulent):
     S, W, G, TH = m.S, m.W, m.G, m.TH
     n = S.shape[1]
     flow.k_prims(n, S, W, TH)
+    if flow.k_coldest(n, S, G[G_IV]) > 60.5:
+        m.diag[D_COLD] = 0.0
+    else:  # an end that sucks far too hard takes more heat than there is; a dip in a violent shock heals by itself
+        m.diag[D_COLD] += 1.0
+        if m.diag[D_COLD] >= 3.0:
+            floors(m)
+            flow.k_prims(n, S, W, TH)
     ghosts(m)
     flow.k_flatten(n, W)
     fl = W[W_FLAT]
@@ -118,38 +157,6 @@ def advance(m, dt, mixing, nsc, turbulent):
         lattice(m, dt)
     shafts(m, dt)
     return rate
-
-
-@nb.njit(**FAST)
-def floors(m):
-    """Repair cells that have run into the validity limits of the model, and count them."""
-    S, G, W = m.S, m.G, m.W
-    bad = 0
-    mach = 0.0
-    tmax = 0.0
-    for i in range(S.shape[1]):
-        if G[G_IV, i] <= 0.0:
-            continue
-        if S[RHO, i] < 1e-5:
-            f = 1e-5 / max(S[RHO, i], 1e-12)
-            for v in (RHO, MOM, ENE, SP1, SP2, TKE):
-                S[v, i] *= f
-            bad += 1
-        if S[TEM, i] <= 60.5:  # reset the energy to match the floor temperature
-            ri = 1.0 / S[RHO, i]
-            u = S[MOM, i] * ri
-            _, _, e = flow.gas(m.TH, 61.0, S[SP1, i] * ri, S[SP2, i] * ri)
-            S[ENE, i] = S[RHO, i] * (e + 0.5 * u * u)
-            S[TEM, i] = 61.0
-            bad += 1
-        S[SP1, i] = min(max(S[SP1, i], 0.0), S[RHO, i])
-        S[SP2, i] = min(max(S[SP2, i], 0.0), S[RHO, i])
-        S[TKE, i] = min(max(S[TKE, i], 0.0), S[RHO, i] * 1e5)
-        mach = max(mach, abs(W[W_U, i]) / W[W_C, i])
-        tmax = max(tmax, S[TEM, i])
-    m.diag[D_FLOOR] += bad
-    m.diag[D_MAXMACH] = max(mach, m.diag[D_MAXMACH] * 0.9999)
-    m.diag[D_MAXT] = tmax
 
 
 @nb.njit(**INLINE)
@@ -286,7 +293,7 @@ def run(m, nframes, fdt, cfl, mixing, nsc, turbulent, probe_out, src_out, crank_
         frame = int(m.diag[D_FRAME])
         for k in range(NU):  # controls glide to their targets in about 5 ms
             if k != U_SPARE:
-                m.ctrl_f[k] += (m.ctrl[k] - m.ctrl_f[k]) * min(fdt / 0.004, 1.0)
+                m.ctrl_f[k] += (m.ctrl[k] - m.ctrl_f[k]) * min(fdt / m.ctrl_tau[k], 1.0)
         if frame % COEFF_EVERY == 0:
             flow.k_coefficients(n, S, G, m.TH, 1.0 if frame == 0 else min(COEFF_EVERY * fdt / 0.008, 1.0))
         for c in range(m.cyl_i.shape[0]):

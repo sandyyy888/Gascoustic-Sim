@@ -532,6 +532,16 @@ def k_coefficients(n, S, G, TH, weight):
 
 
 @nb.njit(**FAST)
+def k_coldest(n, S, IV):
+    T, lo = S[TEM], 1e9
+    for i in range(n):
+        t = T[i] if IV[i] > 0.0 else 1e9  # not the padding between pipes
+        if t < lo:
+            lo = t
+    return lo
+
+
+@nb.njit(**FAST)
 def k_react(cells, dt, S, afr, y_o2, m_fuel):
     """Finite-rate oxidation of leftover fuel (Westbrook & Dryer one-step rate for C8 fuels).
 

@@ -742,7 +742,6 @@ Connections: `a` (Side A), `b` (Side B).
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `ratio` | B turns per turn of A. Negative reverses the direction | 2 |
-| `efficiency` | Efficiency | 98 % |
 | `inertia` | Moment of inertia at A | 0 kgm2 |
 
 Can be measured: speed (`speed`), torque (`torque`), angle (`angle`).

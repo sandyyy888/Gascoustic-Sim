@@ -48,6 +48,7 @@ class Simulation:
         if network.cylinders:
             for name in L.ENGINE_CONTROLS:
                 self.controls.setdefault(name, getattr(L, "U_" + name.upper()))
+        self.built = {"ctrl": self.model.ctrl.copy(), "mode": float(self.model.crank[0, L.X_MODE])}  # as described, before anybody moved a slider
         self._walls = [p for p in network.pipes if p.wall_auto is not None]
         self._wall_state = {p.id: None for p in self._walls}
         self._blown = [(i, *d["blow"]) for i, d in enumerate(network.nodes.values()) if d.get("blow")]

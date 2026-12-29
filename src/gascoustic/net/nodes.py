@@ -479,6 +479,17 @@ def junction(m, n, dt):
             z2i -= x * nf[other, NF_Y2]
         else:
             nout += x
+    if not stored and nout > 0.0 and (mo <= 1e-12 or mi < nout):
+        # A neck is the only way on, or wants more than arrives (pipes choke): it can only pass on what comes in.
+        s = mi / nout
+        for j in range(k0, k1):
+            k = m.nk_list[j]
+            a, b = m.necks_i[k, K_A], m.necks_i[k, K_B]
+            flow = m.necks_f[k, KF_BETA] * (nf[a, NF_PBAR] - nf[b, NF_PBAR])
+            x = m.necks_f[k, KF_ALPHA] + flow
+            if (x if a == n else -x) > 0.0:
+                m.necks_f[k, KF_ALPHA] = s * x - flow
+        nout = mi
     if m.nodes_i[n, NI_FUEL] >= 0:
         j = m.nodes_i[n, NI_FUEL]
         x = inject(m, j, mi - z1i - z2i, z2i, dt)
@@ -551,6 +562,18 @@ def share_ends(m):
             m.W[W_F + v, pi_[e, PI_FACE]] = 0.0  # fluxes are summed up (W_PS follows the fluxes)
 
 
+@nb.njit(**INLINE)
+def fed(m, n):
+    """Are all junctions that push gas into junction n through a neck already worked out?"""
+    for j in range(m.nodes_i[n, NI_K0], m.nodes_i[n, NI_K0] + m.nodes_i[n, NI_NK]):
+        k = m.nk_list[j]
+        first = m.necks_i[k, K_A] == n
+        o = m.necks_i[k, K_B] if first else m.necks_i[k, K_A]
+        if m.nodes_f[o, NF_DONE] == 0.0 and (m.necks_f[k, KF_ALPHA] < 0.0) == first and m.necks_f[k, KF_ALPHA] != 0.0:
+            return False
+    return True
+
+
 @nb.njit(**FAST)
 def couple(m, dt):
     """Fluxes at all pipe ends and through all necks; accumulates the balances of all nodes."""
@@ -569,9 +592,25 @@ def couple(m, dt):
         a, b = m.necks_i[k, K_A], m.necks_i[k, K_B]
         if ni[a, NI_KIND] == N_JUNCTION and ni[b, NI_KIND] == N_JUNCTION:
             neck_between_junctions(m, k, dt)
+    # junctions that feed others through a neck come first: what they can deliver is what the others get
+    left = 0
     for n in range(ni.shape[0]):
-        if ni[n, NI_KIND] == N_JUNCTION:
-            junction(m, n, dt)
+        nf[n, NF_DONE] = 0.0 if ni[n, NI_KIND] == N_JUNCTION else 1.0
+        left += ni[n, NI_KIND] == N_JUNCTION
+    while left > 0:
+        before = left
+        for n in range(ni.shape[0]):
+            if nf[n, NF_DONE] == 0.0 and fed(m, n):
+                junction(m, n, dt)
+                nf[n, NF_DONE] = 1.0
+                left -= 1
+        if left == before:  # a ring of necks: begin somewhere
+            for n in range(ni.shape[0]):
+                if nf[n, NF_DONE] == 0.0:
+                    junction(m, n, dt)
+                    nf[n, NF_DONE] = 1.0
+                    left -= 1
+                    break
 
     for e in range(pi_.shape[0]):
         i, s, n = pi_[e, PI_CELL], pi_[e, PI_SIGN], pi_[e, PI_NODE]
@@ -655,8 +694,11 @@ def couple(m, dt):
         a, b = ki[k, K_A], ki[k, K_B]
         x = kf[k, KF_ALPHA] + kf[k, KF_BETA] * (nf[a, NF_PBAR] - nf[b, NF_PBAR])
         st = kf[k, KF_KAPPA]
-        th = 0.5 + 0.5 * st / (1.0 + st)  # midpoint rule, sliding to backward Euler when stiff
-        kf[k, KF_MDOT] += (x - kf[k, KF_MDOT]) / th
+        if ki[k, K_KIND] == NK_BLOWER or ki[k, K_KIND] == NK_SPEAKER:
+            kf[k, KF_MDOT] = x  # prescribed, not accelerated
+        else:
+            th = 0.5 + 0.5 * st / (1.0 + st)  # midpoint rule, sliding to backward Euler when stiff
+            kf[k, KF_MDOT] += (x - kf[k, KF_MDOT]) / th
         u = a if x > 0.0 else b
         h0 = enthalpy(TH, nf[u, NF_T], nf[u, NF_Y1], nf[u, NF_Y2])
         z1, z2 = nf[u, NF_Y1], nf[u, NF_Y2]

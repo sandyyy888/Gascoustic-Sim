@@ -247,15 +247,15 @@ class Program:
         engage, ratio = net.controls[f"{p.id}.clutch"]["slot"], net.controls[f"{p.id}.ratio"]["slot"]
         gears = [float(g) for g in str(p["gears"]).replace(";", ",").split(",") if g.strip()]
         red, idle = net.meta.get("redline", 7000.0), net.meta.get("idle", 900.0)
-        k = next(j for j, d in enumerate(net.loads) if d["i"][0] == L.L_ROAD)
-        wheel, x = net.loads[k]["i"][1], abs(getattr(p, "ratio", 1.0)) or 1.0
+        wheel, row, x = p.wheel, p.row, abs(p.ratio) or 1.0
+        engine = net.meta.get("kind") == "engine" and row == 0
         s = {"gear": 1, "wait": 0.0, "slip": True, "since": 0.0, "air": None}
         up = p["shift_up"] or 0.985 * red
         chosen = net.controls.get(f"{p.id}.gear")
 
         def f(sim, dt):
             m = sim.model
-            rpm, w = sim.rpm, float(m.crank[wheel, L.X_OMEGA])
+            rpm, w = float(m.crank[row, L.X_OMEGA]) * 30 / math.pi, float(m.crank[wheel, L.X_OMEGA])
             pedal = float(m.ctrl[L.U_THROTTLE])
             s["since"] += dt
             want = s["gear"]
@@ -293,7 +293,10 @@ class Program:
                     s["slip"] = False
                 if rpm < 0.8 * idle:
                     s["slip"] = True
-                if s["slip"]:
+                if not engine:  # an electric motor needs no slipping clutch
+                    m.ctrl[engage] = 1.0
+                    s["slip"] = False
+                elif s["slip"]:
                     e = 1.0 if target > bite else min(max((rpm - 1.05 * idle) / max(bite - 1.05 * idle, 50.0), 0.0), 1.0) ** 1.5
                     m.ctrl[engage] = e * (0.35 + 0.65 * min(s["since"] / 0.25, 1.0)) if pedal > 0.02 or target > bite else (0.0 if target < 1.05 * idle else e)
                 else:

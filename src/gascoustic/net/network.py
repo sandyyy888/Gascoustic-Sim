@@ -593,8 +593,10 @@ class Network:
                 elif key.startswith("U_"):
                     ctrl[getattr(L, key)] = val
             ctrl[L.U_SPARE] = 0.03 if ctrl[L.U_IDLE] > 0 else 0.0  # where the idle controller begins
+        tau = np.full(L.NU, 0.004)  # controls glide to a new value, most of them within a few milliseconds
         for d in self.controls.values():
             ctrl[d["slot"]] = d["value"]
+            tau[d["slot"]] = max(d.get("tau", 0.004), 0.001)
         if len(ci):
             from .cylinder import chamber_volume
 
@@ -652,7 +654,7 @@ class Network:
             S=S, Z=Z, W=W, G=G, TH=fluid.table.copy(), DIS=dis, modes=modes.copy(), pipe_i=pipe_i,
             ports_i=pi_, ports_f=pf, nodes_i=ni, nodes_f=nf, nk_list=np.array(flat, np.int64),
             valves_i=vi, valves_f=vf, tabs=tabs, rad=arr(rad, L.NRAD, float), necks_i=ki, necks_f=kf,
-            cyl_i=ci, cyl_f=cf, crank=crank, ctrl=ctrl, ctrl_f=ctrl.copy(), perf_i=arr(hi, 2, np.int64),
+            cyl_i=ci, cyl_f=cf, crank=crank, ctrl=ctrl, ctrl_f=ctrl.copy(), ctrl_tau=tau, perf_i=arr(hi, 2, np.int64),
             perf_f=arr(hf, L.NHF, float), probes_i=np.zeros((0, 4), np.int64), probes_f=np.zeros((0, 1)),
             react=np.array(react, np.int64), diag=np.zeros(L.ND), amb=amb,
             hist=np.zeros((max(len(self.necks), 1), 4096)), turbo_i=ti, turbo_f=tf,

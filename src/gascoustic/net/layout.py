@@ -35,8 +35,8 @@ NGEO = 25  # G_PK, G_KD: production and decay coefficients of turbulence; G_K2: 
 (NI_KIND, NI_P0, NI_NP, NI_CYL, NI_K0, NI_NK, NI_FUEL) = range(7)
 NNI = 7  # NI_FUEL: injector that feeds this node, or -1
 (NF_M, NF_E, NF_M1, NF_M2, NF_V, NF_T, NF_P, NF_PDOT, NF_HA, NF_TW, NF_PBAR, NF_Y1, NF_Y2,
- NF_R, NF_CP, NF_DM, NF_DE, NF_DM1, NF_DM2, NF_TAMB, NF_DV, NF_TBURN, NF_K) = range(23)
-NNF = 23  # NF_TBURN: temperature of the not yet scavenged burned gas in a chamber; NF_K: turbulence energy per kg
+ NF_R, NF_CP, NF_DM, NF_DE, NF_DM1, NF_DM2, NF_TAMB, NF_DV, NF_TBURN, NF_K, NF_DONE) = range(24)
+NNF = 24  # NF_TBURN: temperature of the not yet scavenged burned gas in a chamber; NF_K: turbulence energy per kg
 
 # --- ports: one pipe end attached to one node
 (PI_CELL, PI_FACE, PI_SIGN, PI_NODE, PI_VALVE, PI_RAD, PI_SRC, PI_PIPE, PI_GROUP, PI_FUEL, PI_LAT) = range(11)
@@ -169,12 +169,12 @@ SRC_CH = 4  # volume flow out, exit velocity, exit density, exit temperature
 NM = 5
 
 # --- diagnostics
-(D_FLOOR, D_MAXMACH, D_NSUB, D_TIME, D_MAXT, D_FRAME, D_RATE) = range(7)
-ND = 7
+(D_FLOOR, D_MAXMACH, D_NSUB, D_TIME, D_MAXT, D_FRAME, D_RATE, D_COLD) = range(8)
+ND = 8
 
 Model = namedtuple("Model", (
     "S Z W G TH DIS modes "
     "pipe_i ports_i ports_f nodes_i nodes_f nk_list valves_i valves_f tabs rad "
-    "necks_i necks_f cyl_i cyl_f crank ctrl ctrl_f perf_i perf_f probes_i probes_f "
+    "necks_i necks_f cyl_i cyl_f crank ctrl ctrl_f ctrl_tau perf_i perf_f probes_i probes_f "
     "react diag amb hist turbo_i turbo_f maps loads_i loads_f links_i links_f inj_i inj_f "
     "lat_i lat_f lat_c win_i win_f win_l cham_i cham_f rnd").split())

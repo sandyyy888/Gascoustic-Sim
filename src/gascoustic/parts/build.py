@@ -234,6 +234,20 @@ class Builder:
             for port, node in self.own_nodes(p).items():
                 self.owners.setdefault(self.group((p.id, port)), []).append((node, p))
         self.made: dict[tuple, str] = {}
+        self.stubs: list[tuple] = []
+        for (_, id, x) in [k for k in self.gas.up if k[0] == "@"]:  # a branch at the very end of a pipe belongs to that end
+            q = m.pipes[id]
+            total = self.length(q)
+            if x < 1e-4 or x > total - 1e-4:
+                self.gas.join(("@", id, x), self.key(q.a, (id, "a")) if x < 1e-4 else self.key(q.b, (id, "b")))
+        self.ends = {}
+        for id, p in m.pipes.items():  # groups may have changed
+            for side, place in (("a", p.a), ("b", p.b)):
+                self.ends.setdefault(self.group(self.key(place, (id, side))), []).append((id, side, place))
+        self.owners = {}
+        for p in self.parts:
+            for port, node in self.own_nodes(p).items():
+                self.owners.setdefault(self.group((p.id, port)), []).append((node, p))
 
     def key(self, place: Place, end=None):
         if place.kind == "port":
@@ -277,10 +291,14 @@ class Builder:
         g = self.group(key)
         if g in self.made:
             return self.made[g]
-        own = {}
+        own, boxes = {}, []
         for node, p in self.owners.get(g, []):
-            own.setdefault(node, p)
-        if len(own) > 1:
+            if "#" in node:  # a port of a 3D box is a place in its wall, not a node
+                boxes.append((p, node.split("#")[1]))
+            else:
+                own.setdefault(node, p)
+        others = len(self.ends.get(g, [])) + sum(1 for k in self.gas.up if k[0] in self.m.parts and self.group(k) == g and self.m.parts[k[0]].type.id != "cap")
+        if len(own) > 1 or others > 1:  # a cap closes what would be open; where several things meet it changes nothing
             own.pop("wall", None)
         if len(own) > 1:
             a, b = list(own.values())[:2]
@@ -296,7 +314,13 @@ class Builder:
             else:
                 name = self.meeting_point(g, members)
         self.made[g] = name
+        for p, port in boxes:
+            self.box_stub(p, port, name)
         return name
+
+    def alone(self, g):
+        """Does just one pipe end here, and nothing else?"""
+        return len(self.ends.get(g, [])) == 1 and not self.on_pipe(g) and sum(1 for k in self.gas.up if k[0] in self.m.parts and self.group(k) == g) == 1
 
     def on_pipe(self, g):
         return any(k[0] == "@" for k in self.gas.up if self.group(k) == g)
@@ -481,7 +505,7 @@ class Builder:
                 if p["hold"] and mode == "dyno":
                     columns[0]["X_MODE"] = float(L.MODE_DYNO)
             else:
-                columns[r].update(X_MODE=float(L.MODE_DYNO if p["hold"] else L.MODE_FREE), X_SRPM=float(self.control(p, "speed", p["speed"] / abs(x), 0, 1e5)), X_OMEGA=p["speed"] / abs(x) * math.pi / 30)
+                columns[r].update(X_MODE=float(L.MODE_DYNO if p["hold"] else L.MODE_FREE), X_SRPM=float(self.control(p, "speed", p["speed"] / abs(x), 0, 1e5, scale=abs(x))), X_OMEGA=p["speed"] / abs(x) * math.pi / 30)
         self.has_dyno = any(self.where[p.id].get("main") for p in self.of("dyno"))
         # everything that is not the engine starts turning at the speed it is driven at
         if self.engines:
@@ -505,12 +529,12 @@ class Builder:
         for key, slot in (("redline", None), ("idle", L.U_IDLE)):
             if cs and slot is not None:
                 self.live[(cs.id, key)] = ("slot", slot, 1.0)
-        first = next(iter(self.of("cylinder", "opposed_cylinder", "rotor")))
+        first = self.m.parts[cyl[0]["part"]]
         meta = self.net.meta
         meta.update(kind="engine", engine=kind, idle=idle, redline=red, displacement=vd * (2 / 3 if kind == "rotary" else 1), nrev=nrev, period=360.0 * nrev,
                     fuel=self.net.fluid.components[2].name, layout="parts", phases=[c["f"]["CF_PHASE"] for c in cyl])
         if kind == "rotary":
-            rot = self.of("rotor")
+            rot = [p for p in self.of("rotor") if self.row(p, "shaft")[0] == 0]
             meta.update(rotors=len(rot), cylinders=len(rot), phases=[p["fires_at"] for p in rot], eccentricity=first["eccentricity"], radius=first["radius"], width=first["width"])
         else:
             meta.update(cylinders=len(cyl), bore=first["bore"], stroke=first["stroke"], compression_ratio=first["compression_ratio"])
@@ -631,11 +655,13 @@ class Builder:
         case = None
         if self.used((p.id, "under")):
             case = self.node((p.id, "under"))
-            if net.nodes[case]["kind"] != L.N_VOLUME:
+            if case not in net.nodes or net.nodes[case]["kind"] != L.N_VOLUME or net.nodes[case].get("cyl") is not None:
                 self.m.error("link a volume under the piston, not a pipe: it is the crankcase", p.id, "under")
                 case = None
             else:
                 net.nodes[case].update(crankcase=True, Tw=max(net.nodes[case]["Tw"], 350.0))
+                if net.nodes[case]["V"] <= 1.05 * vd:
+                    self.m.error(f"the crankcase under it must be larger than the {vd * 1e6:.0f} cc the piston sweeps", p.id, "under")
         crev = (p["crevice"] / vc if p["crevice"] else 0.01) - 0.01
         f.update(CF_VDISP=vd, CF_AP=ap, CF_R=stroke / 2, CF_L=rod, CF_OFF=p["pin_offset"], CF_VC=vc, CF_BORE=bore, CF_PERIOD=period, CF_AHEAD=1.25 * ap if period > 360 else 1.1 * ap,
                  CF_APIST=1.05 * ap, CF_RATIO=x, CF_PHASE=p["fires_at"], CF_ETA=f["CF_ETA"] * min(max(1 - 2.5 * crev, 0.5), 1.02), CF_MREC=p["piston_mass"] or 0.0)
@@ -666,6 +692,8 @@ class Builder:
         (ra, xa), (rb, xb) = self.row(p, "crank_a"), self.row(p, "crank_b")
         if rb < 0 or not self.linked_shaft(p, "crank_b"):
             rb, xb = ra, xa  # both pistons work on one crank through long rods
+        elif ra < 0 or not self.linked_shaft(p, "crank_a"):
+            ra, xa = rb, xb
         f.update(CF_VDISP=vd, CF_AP=ap, CF_AP2=ap, CF_R=p["stroke"] / 2, CF_R2=p["stroke_b"] / 2, CF_L=rod, CF_L2=rod, CF_VC=vd / (p["compression_ratio"] - 1), CF_BORE=p["bore"], CF_PERIOD=period,
                  CF_AHEAD=0.1 * ap, CF_APIST=2.1 * ap, CF_RATIO=xa, CF_RATIO2=xb, CF_PHASE=p["fires_at"], CF_TH2=(p["lead"] - p["fires_at"]) % period)
         i.update(CI_KIND=L.C_OPPOSED, CI_ROT=ra, CI_ROT2=rb)
@@ -774,6 +802,9 @@ class Builder:
         if cam:
             shift = self.input(cam, "shift")
             shift = self.control(cam, "shift", label=f"{cam.title}, shift") if shift < 0 else shift
+            for d in net.controls.values():
+                if d["slot"] == shift:
+                    d["tau"] = max(cam["response"], 0.004)
             tall, scale, extra = self.input(cam, "switch"), cam["lift_scale"], cam["extra_duration"]
             if tall < 0:
                 tall = net.control(f"{cam.id}.tall", float(cam["tall"]), 0, 1, f"{cam.title}: tall cam")
@@ -791,6 +822,8 @@ class Builder:
         kw = dict(table=tab, table2=net.table(area), cyl=k, control=shift, control2=tall, gain=1.0, phase=p["shift"], width=reach, xmax=closes - opens, VF_CAM=centre, VF_LMAX=top, VF_SCALE2=scale, VF_EXTRA=extra,
                   VF_MASS=mass, VF_KC=p["stiffness"], VF_KS=rate, VF_F0=force, VF_LASH=p["lash"], VF_HEAD=circle(p["diameter"]),
                   VI_DYN=1 if p["dynamics"] and p["drive"] == "cam" else 0)
+        if k < 0:
+            kw["VF_RATIO"] = 0.5  # driven by the crankshaft at half speed
         v = self.valve(p, "cam", self.spread(), **kw)
         self.cell(p, "shift", "valves_f", v, L.VF_PHASE)
         d = p["port_diameter"] or p["diameter"] * math.sqrt(p["count"]) * 0.92
@@ -1030,7 +1063,7 @@ class Builder:
             return End(node, valve=v, loss=gate.loss, stratify=gate.stratify, links=rest, fuel=self.fuel_port.get(place.key, -1)), channel
         own = self.owners.get(g, [])
         window = next(((n, q) for n, q in own if q.type.id == "box_muffler"), None)
-        if window:
+        if window and self.alone(g):
             return self.box_end(window[1], window[0].split("#")[1], diameter), None
         node = self.node(key)
         kind = self.net.nodes[node]["kind"]
@@ -1375,6 +1408,11 @@ class Builder:
         self.net.chambers.append({"node": p.id, "iv": box.iv, "faces": box.faces, "props": box.props})
         self.boxes = {**getattr(self, "boxes", {}), p.id: (len(self.net.chambers) - 1, box, ends)}
         self.where[p.id].update(node=p.id, lattice=len(self.net.chambers) - 1, dims=box.dims)
+        for q, port, node in [t for t in self.stubs if t[0] is p]:
+            self.box_stub(q, port, node)
+        for port in ends:
+            if not self.alone(self.group((p.id, port))):
+                self.node((p.id, port))
 
     def box_end(self, p, port, diameter):
         k, box, ends = self.boxes[p.id]
@@ -1387,6 +1425,16 @@ class Builder:
         nd = self.net.node(f"{p.id}.{port}", "junction", T=self.temperature(self.group((p.id, port))))
         self.inner(p, f"tube_{port}", End(nd), w, depth, port, diameter=diameter)
         return End(nd, dir=(-1.0, 0.0, 0.0))
+
+    def box_stub(self, p, port, node):
+        """Several pipes or a part bolted to one opening of the box: they meet in front of it."""
+        if p.id not in getattr(self, "boxes", {}):
+            self.stubs.append((p, port, node))
+            return
+        k, box, ends = self.boxes[p.id]
+        if port in box.windows:
+            d = ends[port][3]
+            self.inner(p, f"tube_{port}", End(node, dir=(1.0, 0.0, 0.0)), End(p.id, loss=0.3, window=(k, tuple(box.windows[port]))), max(ends[port][2], 0.03), port, diameter=d)
 
     def make_resonator(self, p):
         a = self.node((p.id, "in"))
@@ -1491,7 +1539,7 @@ class Builder:
         slot = self.control(p, "engaged") if slot < 0 else slot
         # the clutch compares xa * wa with xb * wb; torque and ratio are written for shaft a
         k = self.net.clutch(a, b, p["torque"] * abs(xa), xb / xa, control=slot)
-        self.where[p.id].update(clutch=k, rotor=a, rotor2=b)
+        self.where[p.id].update(clutch=k, rotor=a, rotor2=b, ratio=xa)
 
     def make_vehicle(self, p):
         r, x = self.row(p)
@@ -1513,7 +1561,7 @@ class Builder:
         brake, slope = self.control(p, "brake"), self.control(p, "slope")
         self.net.control(f"{p.id}.gear", float(p["gear"]), 0, len(gears), f"{p.title}: gear")
         self.live[(p.id, "gear")] = ("control", f"{p.id}.gear", 1.0)
-        p.ratio = x
+        p.ratio, p.row, p.wheel = x, r, wheel
         cap = 2.5 * self.net_torque_guess() + 60.0
         c = self.net.clutch(r, wheel, cap * abs(x), 1.0, control=engage, ratio_control=ratio, efficiency=p["driveline"])
         k = self.net.load("road", wheel, 1.0, control=brake, control2=slope, LF_DRAG=p["drag_area"], LF_ROLL=p["rolling"] * m * 9.81, LF_BRAKE=m * 9.81, LF_WHEEL=rw)

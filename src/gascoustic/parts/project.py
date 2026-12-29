@@ -70,7 +70,7 @@ def measuring_point(built: Built, place: Place, quantity) -> dict:
         elif "load" in w:
             tap = (L.A_LOAD, w["load"], L.LF_NOW), 1.0
         elif "clutch" in w:
-            tap = (L.A_CLUTCH, w["clutch"], L.QF_NOW), 1.0
+            tap = (L.A_CLUTCH, w["clutch"], L.QF_NOW), 1.0 / max(ratio, 1e-9)
         else:
             tap = (L.A_ROT, row, L.X_TAVG), 1.0 / max(ratio, 1e-9)
     elif quantity == "road_speed" and "wheel" in w:

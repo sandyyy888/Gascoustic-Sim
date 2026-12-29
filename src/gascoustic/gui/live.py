@@ -4,6 +4,7 @@ new data in every picture. Now and then it also captures a complete cycle for th
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -233,6 +234,9 @@ class Live(threading.Thread):
             raise ConfigError((f"line {at.line + 1}: " if at else "") + str(getattr(e, "problem", None) or e)) from None
         if not isinstance(data, dict):
             raise ConfigError("this is not a description of a model")
+        for k in ("parts", "pipes"):  # names may be written as numbers
+            if isinstance(data.get(k), dict):
+                data[k] = {str(i): b for i, b in data[k].items()}
         if "field" in data:
             project = parse_text(text, stem)
             self.send({"type": "busy", "text": f"Preparing {project.name}"})
@@ -282,6 +286,8 @@ class Live(threading.Thread):
             body.pop(key, None)
         else:
             body[key] = value
+        if body.get("type") == "dyno" and key in ("speed", "hold"):  # the bench decides, not an older entry under run:
+            self.raw["run"] = {**(self.raw.get("run") or {}), **({"rpm": value} if key == "speed" and value not in (None, "") else {"mode": "dyno" if body.get("hold", True) else "free"} if key == "hold" else {})}
         self.text = to_yaml(self.raw)
         live = self.project.built.live.get((id, key)) if self.session is not None and self.project.built else None
         if live is None:
@@ -351,6 +357,7 @@ class Live(threading.Thread):
         else:
             new.warm_up()
         self.session = new
+        self.good = copy.deepcopy(project.raw)  # what runs now, whatever happens to the drawing
         self._reset_stream()
 
     def _pick_rate(self, project):
@@ -387,7 +394,7 @@ class Live(threading.Thread):
             self.session.sim.set(name, float(value))
 
     def do_mode(self, value):
-        if not self.session or not len(self.session.sim.model.cyl_i):
+        if not self.session or self.project.kind != "engine":
             return
         m = self.session.sim.model
         free = value == "free"
@@ -415,7 +422,7 @@ class Live(threading.Thread):
             self.send({"type": "busy", "text": "Changing the level of detail"})
             keep = self._control_values()
             old = self.session
-            self.project = build_project(self.raw, self.project.name)
+            self.project = build_project(copy.deepcopy(self.good), self.project.name)  # the version that runs; the drawing may have a mistake just now
             self._build(self.project, self._pick_rate(self.project) if self.detail == "auto" else self.detail, old)
             for k, v in keep.items():
                 self.session.sim.set(k, v)
@@ -680,7 +687,7 @@ class Live(threading.Thread):
         s = self.session
         frames = max(int(round(BLOCK * s.rate)), 1)
         if self.cap is None and now >= self.next_capture:
-            if len(s.sim.model.cyl_i) > 0:
+            if self.project.kind == "engine":
                 n = int(s.rate * 60 * s.net.meta["nrev"] / max(s.sim.rpm, 60.0))
             else:
                 n = int(s.rate * self.window)
@@ -714,7 +721,7 @@ class Live(threading.Thread):
         lo = cells.min(axis=(0, 2)).astype(float)
         hi = np.maximum(cells.max(axis=(0, 2)).astype(float), lo + 1e-6 * (1 + np.abs(lo)))  # gas at rest has no range
         q = ((cells - lo[None, :, None]) / (hi - lo)[None, :, None] * 65535).astype("<u2")
-        engine = len(s.sim.model.cyl_i) > 0
+        engine = self.project.kind == "engine"
         head = {"engine": engine, "frames": k * c["every"], "every": c["every"], "rate": s.rate, "snaps": int(cells.shape[0]), "cells": int(cells.shape[2]),
                 "nodes": int(nodes.shape[2]), "lo": lo.tolist(), "hi": hi.tolist(), "crank": np.round(crank, 2).tolist() if engine else [], "rpm": s.sim.rpm, "t": s.sim.time,
                 "fields": ["p", "T", "u", "y", "k"], "valves": int(lifts.shape[1]), "rotors": int(angles.shape[1])}
@@ -734,7 +741,7 @@ class Live(threading.Thread):
             if self.detail == "auto" and now - self.slow_since > 3.0 and s.rate > RATES[0]:
                 lower = [r for r in RATES if r < s.rate][-1]
                 self.send({"type": "busy", "text": "This computer needs a coarser grid for live sound; adjusting"})
-                self.project = build_project(self.raw, self.project.name)
+                self.project = build_project(copy.deepcopy(self.good), self.project.name)
                 self._build(self.project, float(lower), s)
                 self._announce()
         else:
@@ -775,10 +782,14 @@ def carry_over(old: Session, new: Session):
         i = where.get(c["node"])
         if i is not None and b.cyl_f[k, L.CF_CA50SET] > -900:
             b.cyl_f[k, [L.CF_SPARK, L.CF_RETARD]] = a.cyl_f[i, [L.CF_SPARK, L.CF_RETARD]]
-    b.crank[0, L.X_OMEGA], b.crank[0, L.X_MODE] = turn, a.crank[0, L.X_MODE]
+    b.crank[0, L.X_OMEGA] = turn
+    if old.sim.built["mode"] == new.sim.built["mode"]:
+        b.crank[0, L.X_MODE] = a.crank[0, L.X_MODE]
     if b.crank.shape == a.crank.shape:
         b.crank[1:, L.X_OMEGA] = a.crank[1:, L.X_OMEGA]
-    b.ctrl[: L.U_USER], b.ctrl_f[: L.U_USER] = a.ctrl[: L.U_USER], a.ctrl_f[: L.U_USER]
+    for k in range(L.U_USER):  # what somebody moved stays moved, unless the description itself was changed
+        if k == L.U_SPARE or old.sim.built["ctrl"][k] == new.sim.built["ctrl"][k]:
+            b.ctrl[k], b.ctrl_f[k] = a.ctrl[k], a.ctrl_f[k]
     base = {k: d["value"] for k, d in old.net.controls.items()}
     for k, d in new.net.controls.items():  # sliders the user moved stay moved, unless the setting itself was edited
         if k in base and d["value"] == base[k]:

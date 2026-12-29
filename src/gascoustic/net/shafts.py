@@ -17,13 +17,13 @@ def loads(m, dt):
     for k in range(li.shape[0]):
         r, kind = li[k, LI_ROT], li[k, LI_KIND]
         om = x[r, X_OMEGA] * lf[k, LF_RATIO]
-        soft = min(max(abs(om) / 3.0, 0.0), 1.0)  # brakes do not turn a standing shaft backwards
+        soft = min(max(om / 3.0, -1.0), 1.0)  # brakes work against the motion, whichever way it goes, and fade at standstill
         if kind == L_POWER:
             t = -lf[k, LF_T] * exp(lf[k, LF_EXP] * log(max(abs(om) / lf[k, LF_REF], 1e-4))) * soft
         elif kind == L_MOTOR:
             u = m.ctrl_f[li[k, LI_CTRL]] if li[k, LI_CTRL] >= 0 else 0.0
             t = min(max(u, -1.0), 1.0) * min(lf[k, LF_T], lf[k, LF_P] / max(abs(om), 1.0))
-            t = t if t > 0.0 else t * soft
+            t = t if t > 0.0 else t * soft  # negative: it brakes
         else:  # air drag, rolling, slope and wheel brake, seen from the wheel
             v = om * lf[k, LF_WHEEL]
             slope = m.ctrl_f[li[k, LI_CTRL2]] if li[k, LI_CTRL2] >= 0 else 0.0
@@ -43,8 +43,12 @@ def clutches(m, dt):
         ratio = m.ctrl_f[qi[k, QI_CRATIO]] if qi[k, QI_CRATIO] >= 0 else qf[k, QF_RATIO]
         cap = qf[k, QF_T] * (min(max(m.ctrl_f[qi[k, QI_CTRL]], 0.0), 1.0) if qi[k, QI_CTRL] >= 0 else 1.0)
         slip = x[a, X_OMEGA] - ratio * x[b, X_OMEGA]
-        j = 1.0 / (1.0 / x[a, X_INERTIA] + ratio * ratio / x[b, X_INERTIA])
-        t = min(max(0.1 * j * slip / dt, -cap), cap) if abs(ratio) > 1e-6 else 0.0
+        ia = 0.0 if x[a, X_MODE] == MODE_DYNO else 1.0 / x[a, X_INERTIA]
+        ib = 0.0 if x[b, X_MODE] == MODE_DYNO else 1.0 / x[b, X_INERTIA]
+        j = 1.0 / max(ia + ratio * ratio * ib, 1e-12)
+        # what keeps both sides together against the torques on them, plus a tenth of the slip per step
+        hold = (x[a, X_TGAS] + x[a, X_TEXT] - x[a, X_TFRIC]) * ia - ratio * (x[b, X_TGAS] + x[b, X_TEXT] - x[b, X_TFRIC]) * ib
+        t = min(max(j * (hold + 0.1 * slip / dt), -cap), cap) if abs(ratio) > 1e-6 else 0.0
         qf[k, QF_NOW], qf[k, QF_SLIP] = t, slip
         x[a, X_TEXT] -= t
         x[b, X_TEXT] += t * ratio * (qf[k, QF_EFF] if t > 0.0 else 1.0 / qf[k, QF_EFF])

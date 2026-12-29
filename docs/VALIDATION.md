@@ -139,8 +139,8 @@ Reference: isentrope of a Noble-Abel gas with temperature-dependent heat capacit
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| temperature at top dead centre | 839.4 K | 839.5 K | -0.01 % | 0.3 % |
-| pressure at top dead centre | 34.87 bar | 34.87 bar | -0.01 % | 0.3 % |
+| temperature at top dead centre | 839.2 K | 839.3 K | -0.01 % | 0.3 % |
+| pressure at top dead centre | 34.87 bar | 34.88 bar | -0.01 % | 0.3 % |
 
 ### Modern 2.0 litre petrol engine at full load, 3000 rpm
 
@@ -159,8 +159,8 @@ Reference: published: 608 Nm at 6500 rpm, 515 kW at 9000 rpm; port details are e
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| torque at 6500 rpm | 530.7 Nm | 608 Nm | -12.71 % | 15 % |
-| power at 9000 rpm | 512.5 kW | 515 kW | -0.49 % | 15 % |
+| torque at 6500 rpm | 530 Nm | 608 Nm | -12.84 % | 15 % |
+| power at 9000 rpm | 512.9 kW | 515 kW | -0.41 % | 15 % |
 
 ### Muffler in three dimensions with offset pipes
 
@@ -204,7 +204,7 @@ Reference: Lalor, Grover and Priede (1980), petrol engine 91 x 77 mm; valve seat
 | --- | ---: | ---: | ---: | ---: |
 | level at 1000 rpm | 76.31 dB(A) | 75 dB(A) | +1.3 | 4 |
 | valves touch down at 1000 rpm | 0.03776 m/s | 0.06 m/s | -0.022 | 0.05 |
-| level at 3000 rpm | 90.2 dB(A) | 90 dB(A) | +0.2 | 4 |
+| level at 3000 rpm | 90.12 dB(A) | 90 dB(A) | +0.12 | 4 |
 
 ### Pitch of a horn that passes a microphone
 

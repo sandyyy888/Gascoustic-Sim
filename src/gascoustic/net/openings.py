@@ -105,7 +105,7 @@ def openings(m, dt):
             else:  # driven by a shaft
                 r = max(vi[k, VI_ROT], 0)
                 per = 360.0 / vf[k, VF_RATIO]
-                ang = m.crank[r, X_ANGLE] + 0.5 * m.crank[r, X_OMEGA] * dt * 57.29577951308232
+                ang = m.crank[r, X_REVS] * 360.0 + 0.5 * m.crank[r, X_OMEGA] * dt * 57.29577951308232  # counts on, so any ratio works
             if kind == V_CAM:
                 cam_valve(m, k, ang - ph - vf[k, VF_CAM], per, dt)
                 continue

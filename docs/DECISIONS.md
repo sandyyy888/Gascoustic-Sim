@@ -112,6 +112,10 @@ Worth knowing, because each of these produced plausible-looking results before a
 * A closed valve resting on its seat was counted as landing at every step, 30 times too loud.
 * Fuel on the intake walls had not settled after the warm-up, so everything measured right after it ran lean.
 * The crank angle of half-burned fuel was known only to a whole time step, which made the automatic ignition hunt.
+* A separate review of the parts, the solver, the live server and the sound, done by an assistant that had not written the code, listed 28 problems, ten of them serious. Examples: a restrictor between
+  two pipes created up to 30 % mass, a blower heated its own inlet without limit, brakes pushed a car that rolled backwards, parts bolted to a 3D muffler were ignored, some edits were undone by the
+  next rebuild. They are corrected; most have a test in `tests/test_review.py`. One setting that could not be honoured (efficiency of a gear) was removed instead. The review did not cover the 2D solver, the
+  engine wizard, long runs or races between the tools and the live view.
 * Four settings that the window offered had no effect. A test now looks for such settings.
 
 ## Left out on purpose
