@@ -400,7 +400,7 @@ def problems_of_library():
 def export() -> dict:
     """Everything the window needs to know about parts."""
     from ..units import UNITS
-    from .assemblies import ASSEMBLIES
+    from .assemblies import assemblies
 
     def keep(v):  # drop what was not given, but not zeros: 0 == False in Python
         return v is not None and v != "" and v is not False
@@ -412,7 +412,7 @@ def export() -> dict:
         return d
 
     return {"categories": [{"id": i, "title": t, "types": [k for k, v in TYPES.items() if v.category == i]} for i, t in CATEGORIES],
-            "types": {k: clean(v) for k, v in TYPES.items()}, "pipe": clean(PIPE), "assemblies": ASSEMBLIES,
+            "types": {k: clean(v) for k, v in TYPES.items()}, "pipe": clean(PIPE), "assemblies": assemblies(),
             "units": {d: {u: list(f) if isinstance(f, tuple) else f for u, f in t.items()} for d, t in UNITS.items()}}
 
 

@@ -1113,7 +1113,10 @@ class Builder:
     def neck_nodes(self, p):
         a, b = self.node((p.id, "in")), self.node((p.id, "out"))
         if a == b:
-            self.m.error("both ends lead to the same place", p.id)
+            if self.used((p.id, "in")) or self.used((p.id, "out")):
+                self.m.error("both ends lead to the same place", p.id)
+            else:
+                self.m.info("is not connected yet", p.id)
         return a, b, "unflanged" if AIR in (a, b) else None
 
     def through(self, p, area, valve=-1, length=None, cd=0.85, kind="plain", id=None, **kw):

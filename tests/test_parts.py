@@ -61,6 +61,15 @@ def test_part_alone_is_never_a_crash(kind):
     runs(raw, 0.01)
 
 
+def test_ready_made_groups():
+    from gascoustic.parts.assemblies import assemblies
+
+    for a in assemblies():
+        p = build_project({**a["model"], "fuel": "gasoline"}, a["title"], strict=False)
+        assert not [i.text for i in p.built.model.issues if i.level == "error"], a["title"]
+        assert a["model"]["parts"] and a["summary"]
+
+
 def test_no_setting_without_effect():
     """Every setting and signal input that the window offers is read by the program."""
     folder = Path(library.__file__).parent
