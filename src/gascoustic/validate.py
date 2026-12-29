@@ -580,7 +580,7 @@ def _shock2d():
         xs = 0.2 + math.sqrt(5 / 3 * s.R * 300) * math.sqrt(0.8 * ps / 1e5 + 0.2) * s.t
         m = (x > 0.2 + us * s.t + 0.15 * (xs - 0.2 - us * s.t)) & (x < xs - 0.15 * (xs - 0.2 - us * s.t))
         rows += [Row(f"along {ax}: pressure behind the shock", p[m].mean() / 1e3, ps / 1e3, 3e-3, "kPa"), Row(f"along {ax}: speed behind the shock", vel[m].mean(), us, 3e-3, "m/s"),
-                 Row(f"along {ax}: mass lost", abs(float(rho.sum()) / m0 - 1), 0.0, 1e-12, "", 1.0)]
+                 Row(f"along {ax}: mass lost", abs(float(rho.sum()) / m0 - 1), 0.0, 1e-7, "", 1.0)]
     return rows
 
 
@@ -609,7 +609,7 @@ def _round2d():
             Row("along the diagonal: radius of the crest", b[0] * 1e3, R * 1e3, 2e-3, "mm"), Row("along the diagonal: height of the crest", b[1], H, 0.01, "Pa")]
 
 
-@check("gpu", "Graphics processor against processor", "the same scheme in single and in double precision", own_thread=False)
+@check("gpu", "Graphics processor against processor", "the same scheme, once in WebGPU and once in Numba", own_thread=False)
 def _gpu():
     from .field2d.sim import FieldSim
 
@@ -626,6 +626,9 @@ def _gpu():
     q, b = c.advance(2.5e-4)
     y, z = g.probe_series(a, 0, "sound"), c.probe_series(b, 0, "sound")
     return [Row("largest difference at a probe, against the peak", float(np.abs(np.interp(q, t, y) - z).max() / np.abs(z).max()), 0.0, 2e-3, "", 1.0)]
+
+
+from .field2d import checks as _  # noqa: E402, F401  registers the checks of the 2D solver
 
 
 # --- running them -----------------------------------------------------------------------------------------

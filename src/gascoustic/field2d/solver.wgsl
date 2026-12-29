@@ -1,20 +1,35 @@
-// 2D compressible Navier-Stokes, the same split PPM + HLLC scheme as cpu.py, in 32-bit floats.
-// All fields are deviations from ambient, so rounding errors scale with the sound, not with 1 atm.
+// 2D compressible Navier-Stokes, the same split PPM + HLLC scheme as cpu.py (without cut cells: fields
+// with slanted walls run on the processor). Unknowns are deviations from ambient: rho', mx, my, p', rho Y.
 struct Params {
-  nx: i32, ny: i32, dir: i32, flags: u32,          // flags: 1 axisymmetric, 2 slip walls, 4 damp after this pass
-  gam: f32, r0: f32, p0: f32, k: f32,              // k = dt/dx
-  dx: f32, y0: f32, mu: f32, kap: f32,             // mu and kappa divided by dx
-  dt: f32, step: u32, nprobe: u32, nsrc: u32,
+  nx: i32, ny: i32, dir: i32, flags: u32,          // flags: 1 axisymmetric, 4 damp after this pass, 8 axis below, 16 two gases, 32 turbulence
+  k: f32, dx: f32, y0: f32, dt: f32,               // k = dt/dx
+  step: u32, nprobe: u32, nsrc: u32, borders: u32, // borders: 4 x 2 bits; 1 sliding wall or axis, 2 wall that holds the gas (left, right, bottom, top)
+  wind: vec2f, s: f32, cs: f32,                    // s = time of a diffusion step / dx^2, cs = strength of the turbulence model
+  gas: array<vec4f, 7>,                            // the table of gases.py
 };
 @group(0) @binding(0) var<uniform> q: Params;
-@group(0) @binding(1) var<storage, read_write> U: array<f32>;      // rho', mx, my, e', dye
-@group(0) @binding(2) var<storage, read_write> F: array<f32>;      // 5 fluxes + face pressure
+@group(0) @binding(1) var<storage, read_write> U: array<f32>;      // rho', mx, my, p', rho Y
+@group(0) @binding(2) var<storage, read_write> F: array<f32>;      // 7 fluxes; between steps the scratch space of the diffusion
 @group(0) @binding(3) var<storage, read> M: array<u32>;            // cell type and distance to walls
 @group(0) @binding(4) var<storage, read> S: array<f32>;            // source states for every step
 @group(0) @binding(5) var<storage, read> D: array<f32>;            // damping rate of the sponge
 @group(0) @binding(6) var<storage, read> probes: array<u32>;
 @group(0) @binding(7) var<storage, read_write> outp: array<f32>;
 @group(0) @binding(8) var<storage, read_write> fastest: atomic<u32>;
+
+fn g(i: u32) -> f32 { return q.gas[i / 4u][i % 4u]; }
+fn two() -> bool { return (q.flags & 16u) != 0u; }
+fn poly(z: f32, k: u32) -> f32 { return g(k) + z * (g(k + 1u) + z * (g(k + 2u) + z * (g(k + 3u) + z * (g(k + 4u) + z * g(k + 5u))))); }
+// gamma - 1 from th = p / rho and the share of the second gas
+fn gm1(th: f32, y: f32) -> f32 {
+  if (two()) {
+    let rm = g(3u) + y * g(4u); let t = th / rm; let x1 = t * g(5u); let x2 = t * g(12u);
+    let c1 = poly(x1 / (1.0 + x1), 6u);
+    return rm / (c1 + (poly(x2 / (1.0 + x2), 13u) - c1) * y);
+  }
+  let x = th * g(5u) / g(3u);
+  return g(3u) / poly(x / (1.0 + x), 6u);
+}
 
 struct W { a: vec4f, y: f32 };  // rho', normal velocity, tangential velocity, p'  and dye
 
@@ -34,10 +49,10 @@ fn cell(p: vec2i) -> W {
     return w;
   }
   let n = q.nx * q.ny;
-  let d = q.r0 + U[c];
+  let d = g(1u) + U[c];
   let ir = 1.0 / d;
   let v = vec2f(U[c + n], U[c + 2 * n]) * ir;
-  w.a = vec4f(U[c], select(v.yx, v, q.dir == 0), (q.gam - 1.0) * (U[c + 3 * n] - 0.5 * d * dot(v, v)));
+  w.a = vec4f(U[c], select(v.yx, v, q.dir == 0), U[c + 3 * n]);
   w.y = U[c + 4 * n] * ir;
   return w;
 }
@@ -83,7 +98,7 @@ fn avg(a: vec4f, e: E, s: f32, side: f32) -> vec4f {
   let edge = select(a - e.l, a + e.r, side > 0.0);
   return edge - side * 0.5 * s * ((e.r + e.l) - side * (1.0 - (2.0 / 3.0) * s) * 3.0 * (e.l - e.r));
 }
-fn sound(a: vec4f) -> f32 { return sqrt(q.gam * (q.p0 + a.w) / (q.r0 + a.x)); }
+fn sound(a: vec4f, y: f32) -> f32 { let th = (g(0u) + a.w) / (g(1u) + a.x); return sqrt((1.0 + gm1(th, y)) * th); }
 
 // Time-centred state of gas cell p at its face on `side`, plus its sound speed in .c
 struct T { a: vec4f, y: f32, c: f32 };
@@ -91,22 +106,22 @@ fn trace(p: vec2i, side: f32) -> T {
   let w0 = cell(p); let m1 = near(p, -1); let m2 = near(p, -2); let p1 = near(p, 1); let p2 = near(p, 2);
   let d1 = p1.a.w - m1.a.w;
   var flat = 1.0;
-  if (abs(d1) > 0.33 * (q.p0 + min(p1.a.w, m1.a.w)) && m1.a.y > p1.a.y) {
+  if (abs(d1) > 0.33 * (g(0u) + min(p1.a.w, m1.a.w)) && m1.a.y > p1.a.y) {
     flat = 1.0 - clamp(10.0 * (abs(d1) / (abs(p2.a.w - m2.a.w) + 1e-3) - 0.75), 0.0, 1.0);
   }
   let e = limit(m2.a, m1.a, w0.a, p1.a, p2.a, flat);
   let ey = limit(vec4f(m2.y), vec4f(m1.y), vec4f(w0.y), vec4f(p1.y), vec4f(p2.y), flat);
-  let rh = q.r0 + w0.a.x; let u = w0.a.y; let c = sound(w0.a); let c2 = c * c; let rc = rh * c;
+  let rh = g(1u) + w0.a.x; let u = w0.a.y; let c = sound(w0.a, w0.y); let c2 = c * c; let rc = rh * c;
   let s = max(side * u + c, 0.0) * q.k; let s0 = max(side * u, 0.0) * q.k; let sm = max(side * u - c, 0.0) * q.k;
   let x = avg(w0.a, e, s, side); let x0 = avg(w0.a, e, s0, side);
   var we = 0.0; var wm = 0.0;
   if (side * u > 0.0) { we = (x.x - x0.x) - (x.w - x0.w) / c2; }
   if (side * u > c) { let xm = avg(w0.a, e, sm, side); wm = 0.5 * ((x.w - xm.w) - side * rc * (x.y - xm.y)) / c2; }
-  var g = 0.0;
-  if ((q.flags & 1u) != 0u && q.dir == 1) { g = 0.5 * q.k * q.dx / (q.y0 + (f32(p.y) + 0.5) * q.dx) * u * rh; }
+  var ring = 0.0;
+  if ((q.flags & 1u) != 0u && q.dir == 1) { ring = 0.5 * q.k * q.dx / (q.y0 + (f32(p.y) + 0.5) * q.dx) * u * rh; }
   var r: T;
-  r.a = vec4f(x.x - wm - we - g, x.y + side * c / rh * wm, x0.z, x.w - c2 * (wm + g));
-  if (q.r0 + r.a.x < 0.1 * rh || q.p0 + r.a.w < 0.1 * (q.p0 + w0.a.w)) { r.a = vec4f(w0.a.x, u, r.a.z, w0.a.w); }
+  r.a = vec4f(x.x - wm - we - ring, x.y + side * c / rh * wm, x0.z, x.w - c2 * (wm + ring));
+  if (g(1u) + r.a.x < 0.1 * rh || g(0u) + r.a.w < 0.1 * (g(0u) + w0.a.w)) { r.a = vec4f(w0.a.x, u, r.a.z, w0.a.w); }
   r.y = avg(vec4f(w0.y), ey, s0, side).x;
   r.c = c;
   return r;
@@ -126,53 +141,39 @@ fn flux(@builtin(global_invocation_id) id: vec3u) {
   let sh = select(14u, 8u, q.dir == 0);
   if (n == 0 && gr) { openl = ((M[cid(pr.x, pr.y)] >> sh) & 7u) == 3u; }
   if (n == along && gl) { openr = ((M[cid(pl.x, pl.y)] >> (sh + 3u)) & 7u) == 3u; }
-  if (!gl && !gr) { for (var v = 0; v < 6; v++) { F[f + v * N] = 0.0; } return; }
+  if (!gl && !gr) { for (var v = 0; v < 7; v++) { F[f + v * N] = 0.0; } return; }
   var L: T; var R: T;
   if (gl) { L = trace(pl, 1.0); }
   if (gr) { R = trace(pr, -1.0); }
-  if (openl) { let w = cell(pr); L = T(w.a, w.y, sound(w.a)); }
-  if (openr) { let w = cell(pl); R = T(w.a, w.y, sound(w.a)); }
+  if (openl) { let w = cell(pr); L = T(w.a, w.y, sound(w.a, w.y)); }
+  if (openr) { let w = cell(pl); R = T(w.a, w.y, sound(w.a, w.y)); }
   let wall = !(gl || openl) || !(gr || openr);
   if (!(gl || openl)) { L = R; L.a.y = -R.a.y; }
   if (!(gr || openr)) { R = L; R.a.y = -L.a.y; }
   // HLLC in deviation form
-  let rl = q.r0 + L.a.x; let rr = q.r0 + R.a.x; let ul = L.a.y; let ur = R.a.y; let pl_ = L.a.w; let pr_ = R.a.w;
+  let rl = g(1u) + L.a.x; let rr = g(1u) + R.a.x; let ul = L.a.y; let ur = R.a.y; let pl_ = L.a.w; let pr_ = R.a.w;
   let pm = 0.5 * (pl_ + pr_) - 0.125 * (ur - ul) * (rl + rr) * (L.c + R.c);
-  let g2 = 0.5 * (q.gam + 1.0) / q.gam;
-  let sl = ul - L.c * sqrt(1.0 + g2 * max(pm - pl_, 0.0) / (q.p0 + pl_));
-  let sr = ur + R.c * sqrt(1.0 + g2 * max(pm - pr_, 0.0) / (q.p0 + pr_));
+  let g2 = g(25u);
+  let sl = ul - L.c * sqrt(1.0 + g2 * max(pm - pl_, 0.0) / (g(0u) + pl_));
+  let sr = ur + R.c * sqrt(1.0 + g2 * max(pm - pr_, 0.0) / (g(0u) + pr_));
   let ml = rl * (sl - ul); let mr = rr * (sr - ur);
   var ss = (pr_ - pl_ + ml * ul - mr * ur) / (ml - mr);
   let ps = 0.5 * (pl_ + pr_ + ml * (ss - ul) + mr * (ss - ur));
-  var out: array<f32, 6>;
+  // mass, normal and tangential momentum, second gas, face pressure, the two halves of the energy flux
+  var out: array<f32, 7>;
   if (wall) {
-    out = array<f32, 6>(0.0, ps, 0.0, 0.0, 0.0, ps);
-    let axis = n == 0 && (q.flags & 8u) != 0u && q.dir == 1;
-    if ((q.flags & 2u) == 0u && !axis) {
-      if (gr) { out[2] = -2.0 * q.mu * cell(pr).a.z; } else { out[2] = 2.0 * q.mu * cell(pl).a.z; }
-    }
+    out = array<f32, 7>(0.0, ps, 0.0, 0.0, ps, 0.0, 0.0);
   } else {
     let left = ss >= 0.0;
     let a = select(R.a, L.a, left); let y = select(R.y, L.y, left); let s = select(sr, sl, left);
-    let d = q.r0 + a.x; let u = a.y; let ig = 1.0 / (q.gam - 1.0); let H0 = q.p0 * q.gam * ig;
-    let en = a.w * ig + 0.5 * d * (u * u + a.z * a.z);
-    if (select(s <= 0.0, s >= 0.0, left)) {
-      let fm = d * u;
-      out = array<f32, 6>(fm, fm * u + a.w, fm * a.z, (H0 + en + a.w) * u, fm * y, a.w);
-    } else {
-      let b = 1.0 / (s - ss); let fm = d * (s - u) * b * ss;
-      let es = (H0 * (ss - u) + (s - u) * en + ps * ss - a.w * u) * b;
-      out = array<f32, 6>(fm, fm * ss + ps, fm * a.z, (H0 + es + ps) * ss, fm * y, ps);
-    }
-    if ((q.mu > 0.0 || q.kap > 0.0) && gl && gr) {
-      let a0 = cell(pl).a; let a1 = cell(pr).a;
-      let tn = (4.0 / 3.0) * q.mu * (a1.y - a0.y); let tt = q.mu * (a1.z - a0.z);
-      let t1 = (a1.w * q.r0 - q.p0 * a1.x) / (q.r0 * (q.r0 + a1.x)); let t0 = (a0.w * q.r0 - q.p0 * a0.x) / (q.r0 * (q.r0 + a0.x));
-      out[1] -= tn; out[2] -= tt;
-      out[3] -= tn * 0.5 * (a0.y + a1.y) + tt * 0.5 * (a0.z + a1.z) + q.kap * (t1 - t0);
-    }
+    let d = g(1u) + a.x; let u = a.y; let ke = 0.5 * d * (u * u + a.z * a.z);
+    let past = select(s <= 0.0, s >= 0.0, left);  // the whole wave fan has passed the face
+    let b = 1.0 / (s - ss); let un = select(ss, u, past); let pf = select(ps, a.w, past); let h = select((s - u) * b, 1.0, past);
+    let fv = un * h; let fm = d * fv;
+    out = array<f32, 7>(fm, fm * un + pf, fm * a.z, fm * y, pf, fv * (g(0u) + a.w),
+                        un * (h * (ke + g(0u) + pf) + select((pf - a.w) * u * b, 0.0, past)));
   }
-  for (var v = 0; v < 6; v++) { F[f + v * N] = out[v]; }
+  for (var v = 0; v < 7; v++) { F[f + v * N] = out[v]; }
   if (gr) {
     let w = cell(pr).a; let sp = bitcast<u32>(abs(w.y) + R.c);
     if (sp > atomicLoad(&fastest)) { atomicMax(&fastest, sp); }
@@ -186,28 +187,114 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
   let c = cid(i, j); let n = q.nx * q.ny; let N = (q.nx + 1) * (q.ny + 1); let t = M[c] & 255u;
   if (t == 1u) { return; }
   if (t >= 2u) {
-    let b = (q.step * q.nsrc + t - 2u) * 5u; let d = q.r0 + S[b];
-    U[c] = S[b]; U[c + n] = d * S[b + 1u]; U[c + 2 * n] = d * S[b + 2u];
-    U[c + 3 * n] = S[b + 3u] / (q.gam - 1.0) + 0.5 * d * (S[b + 1u] * S[b + 1u] + S[b + 2u] * S[b + 2u]);
-    U[c + 4 * n] = d * S[b + 4u];
+    let b = (q.step * q.nsrc + t - 2u) * 5u; let d = g(1u) + S[b];
+    U[c] = S[b]; U[c + n] = d * S[b + 1u]; U[c + 2 * n] = d * S[b + 2u]; U[c + 3 * n] = S[b + 3u]; U[c + 4 * n] = d * S[b + 4u];
     return;
   }
-  let f = fid(i, j); let g = select(fid(i, j + 1), fid(i + 1, j), q.dir == 0);
+  let f = fid(i, j); let e = select(fid(i, j + 1), fid(i + 1, j), q.dir == 0);
   var ka = q.k; var kb = q.k; var src = 0.0;
   if ((q.flags & 1u) != 0u && q.dir == 1) {
     let ra = q.y0 + f32(j) * q.dx; let rb = ra + q.dx; let z = 1.0 / (0.5 * (ra + rb));
     ka = q.k * ra * z; kb = q.k * rb * z;
-    src = q.k * q.dx * z * 0.5 * (F[f + 5 * N] + F[g + 5 * N]);
+    src = q.k * q.dx * z * 0.5 * (F[f + 4 * N] + F[e + 4 * N]);
   }
-  var fade = 1.0;
-  if ((q.flags & 4u) != 0u) { fade = exp(-D[c] * q.dt); }
-  for (var v = 0; v < 5; v++) {
-    var w = v;
-    if (q.dir == 1 && v == 1) { w = 2; } else if (q.dir == 1 && v == 2) { w = 1; }
-    var x = U[c + w * n] - (kb * F[g + v * N] - ka * F[f + v * N]);
-    if (v == 1) { x += src; }
-    U[c + w * n] = x * fade;
+  let in_x = q.dir == 0;
+  let m1 = c + select(2, 1, in_x) * n; let m2 = c + select(1, 2, in_x) * n;
+  let ro = g(1u) + U[c]; let po = U[c + 3 * n]; let ko = 0.5 * (U[m1] * U[m1] + U[m2] * U[m2]) / ro; let yo = U[c + 4 * n] / ro;
+  U[c] -= kb * F[e] - ka * F[f];
+  U[m1] -= kb * F[e + N] - ka * F[f + N] - src;
+  U[m2] -= kb * F[e + 2 * N] - ka * F[f + 2 * N];
+  U[c + 4 * n] -= kb * F[e + 3 * N] - ka * F[f + 3 * N];
+  let rn = g(1u) + U[c];
+  let x = 0.5 * (U[m1] * U[m1] + U[m2] * U[m2]) / rn - ko + kb * F[e + 6 * N] - ka * F[f + 6 * N];
+  let pa = po - (kb * F[e + 5 * N] - ka * F[f + 5 * N]);
+  let g0 = gm1((g(0u) + po) / ro, yo);
+  let g1 = gm1(max(g(0u) + pa - g0 * x, 0.1 * g(0u)) / rn, U[c + 4 * n] / rn);
+  U[c + 3 * n] = pa - 0.5 * (g0 + g1) * x;
+  if ((q.flags & 4u) != 0u) {
+    let fade = exp(-D[c] * q.dt); let w = g(1u) * q.wind;
+    U[c] *= fade; U[c + 3 * n] *= fade; U[c + 4 * n] *= fade;
+    U[c + n] = w.x + (U[c + n] - w.x) * fade; U[c + 2 * n] = w.y + (U[c + 2 * n] - w.y) * fade;
   }
+}
+
+// --- friction, heat conduction and mixing: three passes every few steps -------------------------------
+// F holds, cell by cell: u, v, T, Y, viscosity, conductivity, turbulent part of the viscosity
+fn solid(i: i32, j: i32) -> bool { return (M[cid(i, j)] & 255u) == 1u; }
+
+@compute @workgroup_size(8, 8)
+fn prepare(@builtin(global_invocation_id) id: vec3u) {
+  let i = i32(id.x); let j = i32(id.y);
+  if (i >= q.nx || j >= q.ny) { return; }
+  let c = cid(i, j); let n = q.nx * q.ny; let ir = 1.0 / (g(1u) + U[c]); let y = U[c + 4 * n] * ir; let gas = select(1.0, 0.0, solid(i, j));
+  F[c] = gas * U[c + n] * ir; F[c + n] = gas * U[c + 2 * n] * ir; F[c + 2 * n] = (g(0u) + U[c + 3 * n]) * ir / (g(3u) + y * g(4u)); F[c + 3 * n] = y;
+}
+
+// Quantity v (0 u, 1 v, others) of a cell, also one beyond the border: turned round behind walls
+fn at(i: i32, j: i32, v: i32) -> f32 {
+  let a = clamp(i, 0, q.nx - 1); let b = clamp(j, 0, q.ny - 1); var x = F[cid(a, b) + v * q.nx * q.ny];
+  if (v < 2) {
+    if (a != i) { let w = (q.borders >> select(2u, 0u, i < 0)) & 3u; if (w == 2u || (w == 1u && v == 0)) { x = -x; } }
+    if (b != j) { let w = (q.borders >> select(6u, 4u, j < 0)) & 3u; if (w == 2u || (w == 1u && v == 1)) { x = -x; } }
+  }
+  return x;
+}
+fn suth(x: f32, m: f32, s: f32) -> f32 { return m * x * sqrt(x) * (1.0 + s) / (x + s); }
+
+@compute @workgroup_size(8, 8)
+fn viscosity(@builtin(global_invocation_id) id: vec3u) {
+  let i = i32(id.x); let j = i32(id.y);
+  if (i >= q.nx || j >= q.ny) { return; }
+  let c = cid(i, j); let n = q.nx * q.ny; let T = F[c + 2 * n]; var y = 0.0; if (two()) { y = F[c + 3 * n]; }
+  let x = T / g(19u); var mu = suth(x, g(20u), g(21u)); if (two()) { mu += y * (suth(x, g(22u), g(23u)) - mu); }
+  let rm = g(3u) + y * g(4u); let cp = rm * (1.0 + 1.0 / gm1(rm * T, y)); var mt = 0.0;
+  if ((q.flags & 32u) != 0u) {  // Vreman's model
+    let ux = 0.5 * (at(i + 1, j, 0) - at(i - 1, j, 0)); let uy = 0.5 * (at(i, j + 1, 0) - at(i, j - 1, 0));
+    let vx = 0.5 * (at(i + 1, j, 1) - at(i - 1, j, 1)); let vy = 0.5 * (at(i, j + 1, 1) - at(i, j - 1, 1));
+    var w = 0.0; if ((q.flags & 1u) != 0u) { w = F[c + n] * q.dx / (q.y0 + (f32(j) + 0.5) * q.dx); }
+    let b1 = ux * ux + uy * uy; let b2 = vx * vx + vy * vy; let b3 = w * w; let bx = ux * vx + uy * vy;
+    mt = q.cs * q.dx * (g(1u) + U[c]) * sqrt(max(b1 * b2 - bx * bx + (b1 + b2) * b3, 0.0) / (b1 + b2 + b3 + 1e-30));
+  }
+  F[c + 4 * n] = mu + mt; F[c + 5 * n] = cp * (mu / g(24u) + mt / 0.85); F[c + 6 * n] = mt;
+}
+
+// Flux through the face towards the neighbour o = (+-1, 0) or (0, +-1): (du, dv, energy, second gas)
+fn pull(i: i32, j: i32, o: vec2i) -> vec4f {
+  let a = i + o.x; let b = j + o.y;
+  if (a < 0 || b < 0 || a >= q.nx || b >= q.ny) { return vec4f(0.0); }
+  if (solid(a, b)) { return vec4f(0.0); }
+  let n = q.nx * q.ny; let c = cid(i, j); let e = cid(a, b); let m = 0.5 * (F[c + 4 * n] + F[e + 4 * n]); let sg = f32(o.x + o.y);
+  let along = vec2i(abs(o.y), abs(o.x)); let v0 = vec2f(F[c], F[c + n]); let v1 = vec2f(F[e], F[e + n]); let d = v1 - v0;
+  let t = sg * 0.25 * vec2f(at(i + along.x, j + along.y, 0) + at(a + along.x, b + along.y, 0) - at(i - along.x, j - along.y, 0) - at(a - along.x, b - along.y, 0),
+                            at(i + along.x, j + along.y, 1) + at(a + along.x, b + along.y, 1) - at(i - along.x, j - along.y, 1) - at(a - along.x, b - along.y, 1));
+  var s: vec2f;
+  if (o.x != 0) { s = m * vec2f(2.0 * d.x - (2.0 / 3.0) * (d.x + t.y), d.y + t.x); } else { s = m * vec2f(d.x + t.y, 2.0 * d.y - (2.0 / 3.0) * (d.y + t.x)); }
+  return vec4f(s, 0.5 * dot(s, v0 + v1) + 0.5 * (F[c + 5 * n] + F[e + 5 * n]) * (F[e + 2 * n] - F[c + 2 * n]), m / g(26u) * (F[e + 3 * n] - F[c + 3 * n]));
+}
+
+@compute @workgroup_size(8, 8)
+fn spread(@builtin(global_invocation_id) id: vec3u) {
+  let i = i32(id.x); let j = i32(id.y);
+  if (i >= q.nx || j >= q.ny) { return; }
+  if (solid(i, j)) { return; }
+  let c = cid(i, j); let n = q.nx * q.ny; let r = g(1u) + U[c]; var ab = 1.0; var at_ = 1.0; var hoop = 0.0;
+  if ((q.flags & 1u) != 0u) { let rc = q.y0 / q.dx + f32(j) + 0.5; ab = (rc - 0.5) / rc; at_ = (rc + 0.5) / rc; hoop = 2.0 * q.s / (rc * rc); }
+  let f = q.s * (pull(i, j, vec2i(-1, 0)) + pull(i, j, vec2i(1, 0)) + ab * pull(i, j, vec2i(0, -1)) + at_ * pull(i, j, vec2i(0, 1)));
+  var hold = vec2f(0.0);  // no-slip walls beside this cell: those below and above slow u, those left and right v
+  if ((q.borders & 256u) != 0u) {
+    if (i > 0) { if (solid(i - 1, j)) { hold.y += 2.0; } } if (i < q.nx - 1) { if (solid(i + 1, j)) { hold.y += 2.0; } }
+    if (j > 0) { if (solid(i, j - 1)) { hold.x += 2.0; } } if (j < q.ny - 1) { if (solid(i, j + 1)) { hold.x += 2.0; } }
+    if (i == 0 && (q.borders & 3u) == 2u) { hold.y += 2.0; } if (i == q.nx - 1 && ((q.borders >> 2u) & 3u) == 2u) { hold.y += 2.0; }
+    if (j == 0 && ((q.borders >> 4u) & 3u) == 2u) { hold.x += 2.0; } if (j == q.ny - 1 && ((q.borders >> 6u) & 3u) == 2u) { hold.x += 2.0; }
+  }
+  var m = F[c + 4 * n] - F[c + 6 * n];
+  if ((q.flags & 32u) != 0u) { let re = r * length(vec2f(F[c], F[c + n])) * q.dx / m; m *= max(1.0, 0.02435 * sqrt(re) * sqrt(sqrt(re))); }
+  let old = vec2f(U[c + n], U[c + 2 * n]); var v = old + f.xy;
+  v /= vec2f(1.0) + (q.s * m * hold + vec2f(0.0, hoop * F[c + 4 * n])) / r;
+  var y = 0.0; if (two()) { y = F[c + 3 * n]; }
+  let gm = gm1((g(3u) + y * g(4u)) * F[c + 2 * n], y);
+  U[c + n] = v.x; U[c + 2 * n] = v.y; U[c + 4 * n] += f.w;
+  U[c + 3 * n] += gm * (f.z + 0.5 * (dot(old, old) - dot(v, v)) / r) + (1.0 + gm) * F[c + 2 * n] * g(4u) * f.w;
 }
 
 @compute @workgroup_size(16)

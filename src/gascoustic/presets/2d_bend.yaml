@@ -1,0 +1,25 @@
+name: "A pulse goes round a bend"
+description: >
+  A pressure pulse runs through a 90 degree pipe bend. Compare the probes before and after: almost
+  nothing comes back. For sound a smooth bend is no obstacle; only the turbulence of a real flow is.
+gas: air
+ambient: {temperature: 400 degC}
+field:
+  x: [0 mm, 240 mm]
+  y: [-160 mm, 30 mm]
+  cell: 1 mm
+  walls:
+    - {x: [0 mm, 240 mm], y: [-160 mm, 30 mm]}
+    - {shape: ring, center: [140 mm, -60 mm], radius: 80 mm, inner_radius: 40 mm, gas: true}   # the bend ...
+    - {x: [0 mm, 140 mm], y: [-160 mm, 30 mm]}                                                 # ... of which
+    - {x: [0 mm, 240 mm], y: [-160 mm, -60 mm]}                                                # a quarter stays
+    - {x: [0 mm, 140 mm], y: [-20 mm, 20 mm], gas: true}
+    - {x: [180 mm, 220 mm], y: [-160 mm, -60 mm], gas: true}
+  sources:
+    - {x: [0 mm, 2 mm], y: [-20 mm, 20 mm], velocity: [40 m/s, 0 m/s], signal: pulse, duration: 0.25 ms, plane_wave: true, temperature: 400 degC}
+  borders: {left: open, right: wall, top: wall, bottom: open}
+  show: pressure
+  duration: 1.2 ms
+probes:
+  - {id: before, at: [60 mm, 0 mm], label: Before the bend}
+  - {id: after, at: [200 mm, -110 mm], label: After the bend}

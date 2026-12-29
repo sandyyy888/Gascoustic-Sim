@@ -1,0 +1,23 @@
+name: "Hot exhaust into cold air"
+description: >
+  Real burned gas at 600 degrees blows out of a tailpipe into cold air. Hot gas is thin, so sound runs
+  1.7 times faster in it, and the jet bends its own noise away from the axis. What is too small for the
+  cells is mixed by a turbulence model. Rings around an axis, so only ring-shaped eddies can form.
+gas: air
+field:
+  x: [0 mm, 240 mm]
+  y: [0 mm, 75 mm]
+  cell: 0.5 mm
+  axisymmetric: true
+  source_gas: {N2: 0.73, CO2: 0.13, H2O: 0.14}      # what stoichiometric petrol leaves behind
+  turbulence: les
+  walls:
+    - {x: [0 mm, 50 mm], y: [20 mm, 22 mm]}
+  sources:
+    - {x: [0 mm, 1 mm], y: [0 mm, 20 mm], velocity: [150 m/s, 0 m/s], temperature: 600 degC, dye: 1, ramp: 0.5 ms, label: Exhaust}
+  borders: {left: wall, right: open, top: open, bottom: axis}
+  show: temperature
+  duration: 6 ms
+probes:
+  - {id: jet, at: [100 mm, 1 mm], quantity: temperature, label: Temperature in the jet}
+  - {id: noise, at: [90 mm, 62 mm], label: Noise beside the jet}

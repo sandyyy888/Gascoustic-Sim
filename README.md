@@ -173,7 +173,7 @@ Details and examples: [docs/parts/tools.md](docs/parts/tools.md).
 | `diesel_i4`, `two_stroke_125`, `rotary_4rotor`, `opposed_piston` | diesel, two-stroke racer, four-rotor Wankel, two pistons in one cylinder |
 | `flute`, `clarinet`, `trumpet`, `bottle` | instruments; click the notes |
 | `shock_tube` | the classic test of gas dynamics |
-| `2d_...` | gas in two dimensions: muffler, collector, nozzle, tailpipe blast, organ pipe and more |
+| `2d_...` | gas in two dimensions: muffler, collector, nozzle, bend, hot exhaust, tailpipe blast, organ pipe, singing wire |
 
 ## All commands
 
@@ -257,6 +257,7 @@ All numbers: [docs/VALIDATION.md](docs/VALIDATION.md). All models and limits: [d
 - [docs/PARTS.md](docs/PARTS.md): every part and every setting
 - [docs/CONFIG.md](docs/CONFIG.md): models as text files
 - [docs/parts/tools.md](docs/parts/tools.md): the tools
+- [docs/parts/2d.md](docs/parts/2d.md): gas in two dimensions
 - [docs/PHYSICS.md](docs/PHYSICS.md): the physics and its limits
 - [docs/VALIDATION.md](docs/VALIDATION.md): comparison with exact solutions and measurements
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided and why

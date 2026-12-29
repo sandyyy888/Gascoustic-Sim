@@ -18,7 +18,7 @@ STEEL = _ramp([REST, "#6d777c", "#9aa5a9", "#cdd5d7", "#ffffff"])
 SPEED = _ramp([REST, "#2f6f66", "#239b85", "#7fd2be", "#e4f8f2"])
 VIOLET = _ramp([REST, "#5f5a86", "#8172cf", "#a99bf2", "#dcd6ff"])
 WALL_RGB, EDGE_RGB = np.array([36, 40, 43], np.uint8), np.array([163, 173, 176], np.uint8)
-MAPS = {"pressure": DIVERGING, "vorticity": DIVERGING, "temperature": HEAT, "dye": VIOLET, "velocity": SPEED, "schlieren": STEEL}
+MAPS = {"pressure": DIVERGING, "vorticity": DIVERGING, "temperature": HEAT, "dye": VIOLET, "velocity": SPEED, "mach": SPEED, "schlieren": STEEL}
 
 
 def auto_range(a, diverging, previous=None, view=""):

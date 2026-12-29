@@ -49,6 +49,14 @@ def test_field():
     assert np.isfinite(s.image()[0][s.mask == 0]).all()
 
 
+def test_field_part():
+    text = (Path(__file__).parents[1] / "docs" / "parts" / "2d.md").read_text(encoding="utf-8")
+    for b in re.findall(r"```yaml\n(.*?)```", text, re.S):
+        s = FieldSim(yaml.load(b, Loader=_Loader), "cpu")
+        s.advance(steps=20)
+        assert np.isfinite(s.image("mach")[0][s.mask == 0]).all() and len(s.force(*s.force_box)) == 4
+
+
 @pytest.mark.parametrize("bad", [{"notes": {"A": {"nosuch": 1}}}, {"notes": {"A": {"air.level": 1}}, "score": [["B", 1]]}])
 def test_bad_notes_are_explained(bad):
     net = block("variables")

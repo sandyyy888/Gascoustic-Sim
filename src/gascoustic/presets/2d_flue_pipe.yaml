@@ -10,13 +10,13 @@ field:
   cell: 0.3 mm
   walls:
     - {x: [-12 mm, 93 mm], y: [-3 mm, 0 mm]}        # floor of the pipe
-    - {x: [-12 mm, 0 mm], y: [0 mm, 11.3 mm]}       # block
-    - {x: [-12 mm, 0 mm], y: [7.6 mm, 9.1 mm], gas: true}     # slit, 1.5 mm high
-    - {shape: polygon, points: [[6 mm, 10 mm], [14.24 mm, 13 mm], [15.24 mm, 13 mm], [15.24 mm, 10 mm]]}   # edge
-    - {x: [14.24 mm, 93 mm], y: [10 mm, 13 mm]}     # roof
-    - {x: [90 mm, 93 mm], y: [-3 mm, 13 mm]}        # closed end
+    - {x: [-12 mm, 0 mm], y: [0 mm, 11.4 mm]}       # block
+    - {x: [-12 mm, 0 mm], y: [7.5 mm, 9 mm], gas: true}     # slit, 1.5 mm high
+    - {shape: polygon, points: [[6 mm, 9.9 mm], [14.24 mm, 12.9 mm], [15.24 mm, 12.9 mm], [15.24 mm, 9.9 mm]]}   # edge
+    - {x: [14.24 mm, 93 mm], y: [9.9 mm, 12.9 mm]}     # roof
+    - {x: [90 mm, 93 mm], y: [-3 mm, 12.9 mm]}        # closed end
   sources:
-    - {x: [-12 mm, -11.4 mm], y: [7.6 mm, 9.1 mm], velocity: [38 m/s, 0 m/s], ramp: 1 ms, label: Breath}
+    - {x: [-12 mm, -11.4 mm], y: [7.5 mm, 9 mm], velocity: [38 m/s, 0 m/s], ramp: 1 ms, label: Breath}
   show: vorticity
   duration: 25 ms
 probes:

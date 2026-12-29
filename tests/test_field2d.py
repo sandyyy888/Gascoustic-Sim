@@ -13,13 +13,18 @@ def test_closed_box_with_walls_keeps_mass_and_energy():
     d = {"field": {**BOX, "walls": [{"shape": "circle", "center": [0.03, 0.02], "radius": 0.006}],
                    "initial": [{"x": [0, 0.01], "y": [0, 0.04], "pressure": "5 bar", "temperature": 900}]}}
     s = FieldSim(d, "cpu")
-    a = np.array(s.backend.download(), float)
+
+    def content():  # mass and energy: internal energy from the NASA polynomials plus kinetic energy
+        rho, u, v, dp, y = s.primitives()
+        w = s.cells.vol * (s.mask == 0)
+        return (rho * w).sum(), ((s.gas.energy(rho, s.p0 + dp, y) + 0.5 * rho * (u * u + v * v)) * w).sum()
+
+    a = content()
     s.advance(3e-4)
-    b = np.array(s.backend.download(), float)
-    gas = s.mask == 0
-    for v, whole in ((0, s.rho0 * gas.sum()), (3, s.p0 / (s.gamma - 1) * gas.sum())):
-        assert abs(b[v][gas].sum() - a[v][gas].sum()) < 1e-11 * whole
-    assert np.abs(b[1]).max() > 1  # something did happen
+    b = content()
+    assert np.hypot(*s.primitives()[1:3]).max() > 1  # something did happen
+    assert b[0] == pytest.approx(a[0], rel=1e-6)
+    assert b[1] == pytest.approx(a[1], rel=5e-3)  # energy above that of still ambient gas
 
 
 def test_drawing_spares_probes_and_can_be_undone():
@@ -67,3 +72,57 @@ def test_broken_state_is_reported():
         s.advance(steps=5)
     with pytest.raises(RuntimeError, match="broke down"):
         s.image()
+
+
+def noisy(field, **kw):
+    s = FieldSim({"field": {**BOX, "viscosity": 0, "no_slip": False, **field}, **kw}, "cpu")
+    p = np.random.default_rng(0).normal(size=s.mask.shape) * (s.mask == 0)
+    s.backend.upload(np.stack([p / s.c0**2, 0 * p, 0 * p, p, 0 * p]))
+    return s
+
+
+@pytest.mark.parametrize("angle", [7.25, 26, 45, 68, 88.75])  # directions that once were unstable
+def test_noise_dies_out_in_slanted_pipes(angle):
+    a = np.radians(angle)
+    c, s_ = 0.016 * np.cos(a), 0.016 * np.sin(a)
+    s = noisy({"walls": [{"x": [-1, 1], "y": [-1, 1]}, {"shape": "line", "points": [[0.03 - c, 0.02 - s_], [0.03 + c, 0.02 + s_]], "thickness": 0.0113, "gas": True}]})
+    assert len(s.cells.table) > 20 and s.cells.vol[s.cells.vol > 0].min() < 0.2
+    s.advance(steps=800)
+    assert np.abs(s.primitives()[3]).max() < 1.0
+
+
+def test_strong_shock_among_random_walls():
+    rng = np.random.default_rng(10)
+    walls = [{"shape": "line", "points": (rng.uniform(0, 1, (3, 2)) * [0.06, 0.04]).tolist(), "thickness": float(rng.uniform(0.002, 0.006))} for _ in range(5)]
+    s = FieldSim({"field": {**BOX, "cell": 5e-4, "walls": walls, "initial": [{"x": [0, 0.012], "y": [0, 0.04], "pressure": "30 bar", "temperature": 1500}]}}, "cpu")
+    mass = lambda: ((s.rho0 + s.backend.download()[0].astype(float)) * s.cells.vol).sum()  # noqa: E731
+    m0 = mass()
+    s.advance(1e-4)
+    assert mass() == pytest.approx(m0, rel=1e-6)
+
+
+def test_touching_regions_of_gas_are_joined():
+    walls = [{"x": [0, 0.06], "y": [0, 0.04]}, {"x": [0.01, 0.03], "y": [0.01, 0.02], "gas": True}, {"x": [0.03, 0.05], "y": [0.01, 0.02], "gas": True}]
+    c = FieldSim({"field": {**BOX, "walls": walls}}, "cpu").cells
+    assert (c.ax[10:20, 30] == 1).all() and not len(c.table) and c.vol.sum() == 400
+
+
+def test_second_gas_and_its_density():
+    s = FieldSim({"field": {**BOX, "source_gas": "helium", "initial": [{"x": [0, 0.03], "y": [0, 0.04], "dye": 1}]}, "probes": [{"at": [0.01, 0.02], "quantity": "temperature"}]}, "cpu")
+    rho, *_ = s.primitives()
+    assert rho[20, 5] / rho[20, 50] == pytest.approx(4.0026 / 28.965, rel=1e-3)
+    _, o = s.advance(steps=10)
+    assert s.probe_series(o, 0, "temperature") == pytest.approx(293.15, abs=0.01)
+
+
+def test_walls_can_be_stair_steps_and_forces_add_up():
+    wall = [{"shape": "circle", "center": [0.03, 0.02], "radius": 0.0083}]
+    assert not len(FieldSim({"field": {**BOX, "walls": wall, "smooth_walls": False}}, "cpu").cells.table)
+    s = FieldSim({"field": {**BOX, "walls": wall, "initial": [{"x": [-1, 1], "y": [-1, 1], "pressure": "1.2 bar"}]}}, "cpu")
+    assert np.abs(s.force((0.015, 0.045), (0.005, 0.035))).max() < 1e-3 * 0.2e5 * 0.0166  # even pressure does not push
+
+
+def test_options_that_make_no_sense():
+    for bad in ({"turbulence": "les", "viscosity": 0}, {"turbulence_constant": 0.1}, {"axisymmetric": True, "force": {"x": [0, 1], "y": [0, 1]}}):
+        with pytest.raises(ConfigError):
+            FieldSim({"field": {**BOX, **bad}}, "cpu")

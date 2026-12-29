@@ -260,3 +260,5 @@ Source signals: `steady` (with `ramp`), `sine`, `noise`, `train` (steep puffs, l
 `frequency`, and `pulse` with `duration`. `plane_wave: true` adds the pressure that belongs to the
 velocity, so the source launches a wave instead of a jet. Probe quantities: `sound`, `pressure`,
 `velocity`, `velocity_x`, `velocity_y`, `temperature`, `density`.
+
+More settings (second gas, wind, smooth walls, turbulence, forces) and all checks: [parts/2d.md](parts/2d.md).

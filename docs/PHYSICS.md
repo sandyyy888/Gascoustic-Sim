@@ -121,10 +121,12 @@ flutes jump an octave.
 
 ## 2D fields
 
-The compressible Navier–Stokes equations on a square grid, planar or axisymmetric: parabolic
-reconstruction, HLLC flux, Strang splitting. The solver stores differences from the resting
-atmosphere, so a whisper of 0.001 Pa next to 100,000 Pa keeps its digits even in the single precision
-of a graphics processor. Walls follow the cells (stair steps).
+The compressible Navier-Stokes equations on a square grid, planar or axisymmetric: parabolic reconstruction, HLLC flux, Strang splitting. Heat capacity,
+viscosity and conductivity follow the local temperature and mixture, as in the 1D solver, and a second gas can flow in. **Slanted and curved walls are smooth**: cells that a
+wall cuts keep their true volume and faces instead of becoming stair steps. A shock on a 15 degree wedge at Mach 2.5 stands at 36.93 degrees (theory 36.94; stair steps gave 37.66).
+The solver stores differences from the resting atmosphere, so a whisper of 0.001 Pa next to 100,000 Pa keeps its digits even in single precision. A subgrid turbulence model (Vreman) can be
+switched on; it does not turn two dimensions into three. The graphics processor handles fields with straight walls; with slanted walls the processor takes over by itself.
+[parts/2d.md](parts/2d.md) has all settings and checks.
 
 ## Limits you should know
 

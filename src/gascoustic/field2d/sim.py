@@ -5,21 +5,13 @@ import math
 
 import numpy as np
 
-from ..gas.thermo import make_mixture
 from ..units import ConfigError, Spec, parse
+from .gases import SU1, FieldGas
+from .geometry import Walls, line_distance, polygon_distance
 
 BROKEN = "The 2D solution broke down. Try smaller cells or a gentler source."
+CUT_CFL = 0.7  # walls that cut cells ring at the grid scale above about 0.75
 AXIS_NAMES = {"wall": 0, "open": 1, "axis": 2}
-
-
-def near_line(X, Y, pts, width):
-    """Which points lie within half a width of a line through `pts`?"""
-    m = np.zeros(X.shape, bool)
-    for (x0, y0), (x1, y1) in zip(pts[:-1], pts[1:]) if len(pts) > 1 else [(pts[0], pts[0])]:
-        L2 = max((x1 - x0) ** 2 + (y1 - y0) ** 2, 1e-30)
-        f = np.clip(((X - x0) * (x1 - x0) + (Y - y0) * (y1 - y0)) / L2, 0, 1)
-        m |= np.hypot(X - x0 - f * (x1 - x0), Y - y0 - f * (y1 - y0)) <= width / 2
-    return m
 
 
 class Shape:
@@ -49,20 +41,21 @@ class Shape:
             self.pts = np.array([[parse(x, "length", s._at("points")), parse(y, "length", s._at("points"))] for x, y in pts])
             self.t = s.length("thickness", 1e-3)
 
-    def inside(self, X, Y):
+    def distance(self, X, Y):
+        """How far a point is from the region, in metres; negative inside."""
         if self.kind == "rect":
-            return (X >= self.x0) & (X <= self.x1) & (Y >= self.y0) & (Y <= self.y1)
+            dx, dy = np.maximum(self.x0 - X, X - self.x1), np.maximum(self.y0 - Y, Y - self.y1)
+            return np.where((dx > 0) & (dy > 0), np.hypot(dx, dy), np.maximum(dx, dy))
         if self.kind in ("circle", "ring"):
             d = np.hypot(X - self.cx, Y - self.cy)
-            return (d <= self.r) & (d >= self.ri)
+            return np.maximum(d - self.r, self.ri - d) if self.ri > 0 else d - self.r
         if self.kind in ("polygon", "outside"):
-            P, m = self.pts, np.zeros(X.shape, bool)
-            for (x0, y0), (x1, y1) in zip(P, np.roll(P, -1, 0)):
-                c = (y0 > Y) != (y1 > Y)
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    m ^= c & (X < (x1 - x0) * (Y - y0) / (y1 - y0) + x0)
-            return ~m if self.kind == "outside" else m
-        return near_line(X, Y, self.pts, self.t)
+            d = polygon_distance(X, Y, self.pts)
+            return -d if self.kind == "outside" else d
+        return line_distance(X, Y, self.pts) - self.t / 2
+
+    def inside(self, X, Y):
+        return self.distance(X, Y) <= 1e-12
 
 
 class Signal:
@@ -102,7 +95,11 @@ class Signal:
 
 
 class FieldSim:
-    """Compressible gas on a uniform grid with rigid walls of any shape."""
+    """Compressible gas on a uniform grid with rigid walls of any shape.
+
+    The state U holds deviations from the surroundings: density, momentum in x and y, pressure, and the
+    density of the gas that came out of the sources ("dye", or a second real gas).
+    """
 
     MAX_CELLS = 4_000_000
 
@@ -112,10 +109,9 @@ class FieldSim:
         self.p0 = amb.positive("pressure", "pressure", 101325.0)
         self.T0 = amb.positive("temperature", "temperature", 293.15)
         amb.done()
-        gas = make_mixture(data.get("gas", "air"))
-        self.gamma, self.R = float(gas.gamma(self.T0)), gas.R
-        self.rho0 = self.p0 / (self.R * self.T0)
-        self.c0 = math.sqrt(self.gamma * self.R * self.T0)
+        visc = s.get("viscosity", "number", 1.0, 0)  # factor on the real value
+        self.gas = FieldGas(data.get("gas", "air"), s.raw("source_gas", None), self.p0, self.T0, visc)
+        self.gamma, self.R, self.rho0, self.c0 = self.gas.gamma0, self.gas.Ra, self.gas.rho0, self.gas.c0
         (self.x0, self.x1), (self.y0, self.y1) = s.list("x", "length", 2), s.list("y", "length", 2)
         self.dx = s.length("cell")
         self.nx, self.ny = max(8, round((self.x1 - self.x0) / self.dx)), max(8, round((self.y1 - self.y0) / self.dx))
@@ -129,23 +125,29 @@ class FieldSim:
         dflt = {"bottom": "axis" if self.axisymmetric and self.y0 == 0 else "open"}
         self.bc = [AXIS_NAMES[b.choice(k, tuple(AXIS_NAMES), dflt.get(k, "open"))] for k in order]
         b.done()
-        visc = s.get("viscosity", "number", 1.0, 0)  # factor on the real value
-        self.mu = visc * float(gas.viscosity(self.T0))
-        self.kappa = self.mu * self.gamma / (self.gamma - 1) / float(gas.prandtl(self.T0))  # times d(p/rho)
+        self.mu = self.gas.mu0
         self.slip = not s.flag("no_slip", True)
+        self.les = 0.0  # strength of the turbulence model
+        if s.choice("turbulence", ("none", "les"), "none") == "les":
+            self.les = s.get("turbulence_constant", "number", 0.07, 0, 0.5)
+            if visc == 0:
+                raise ConfigError("field.turbulence needs a viscosity; remove 'viscosity: 0'")
+        elif s.has("turbulence_constant"):
+            raise ConfigError("field.turbulence_constant only means something together with 'turbulence: les'")
         self.cfl = s.get("cfl", "number", 0.8, 0.05, 0.95)
         self.margin = int(s.get("sponge", "number", 24, 0))
         self.x = self.x0 + (np.arange(self.nx) + 0.5) * self.dx
         self.y = self.y0 + (np.arange(self.ny) + 0.5) * self.dx  # y points up; row 0 is the bottom
         self.rf = self.y0 + np.arange(self.ny + 1) * self.dx
         X, Y = np.meshgrid(self.x, self.y)
-        self.mask = np.zeros((self.ny, self.nx), np.int32)
+        self.smooth = s.flag("smooth_walls", True)
+        self.wind = s.list("wind", "speed", 2, [0.0, 0.0])  # steady flow of the surroundings
+        self._walls = Walls(self.x0, self.y0, self.dx, self.nx, self.ny)
         for i, body in enumerate(s.raw("walls", []) or []):
             w = Spec(body, f"field.walls[{i}]")
             gasy = w.flag("gas", False)  # carve an opening instead of adding a wall
-            self.mask[Shape(w).inside(X, Y)] = 0 if gasy else 1
+            (self._walls.carve if gasy else self._walls.add)(Shape(w).distance)
             w.done()
-        self._walls = self.mask.copy()
         self.strokes = []  # walls drawn or erased by hand: (points, width, solid)
         for i, body in enumerate(data.get("strokes") or []):
             w = Spec(body, f"strokes[{i}]")
@@ -157,7 +159,8 @@ class FieldSim:
         self.probes = []
         specs = [Spec(body, f"probes[{i}]") for i, body in enumerate(data.get("probes") or [])]
         spots = [w.list("at", "length", 2) for w in specs]
-        self.mask[:] = self._drawn(X, Y, [self.cell_of(*p) for p in spots])
+        self.cells = self._drawn([self.cell_of(*p) for p in spots])
+        self.mask = self.cells.solid.astype(np.int32)  # 0 gas, 1 wall, 2.. cells of a source
         self.sources = []
         for i, body in enumerate(s.raw("sources", []) or []):
             w = Spec(body, f"field.sources[{i}]")
@@ -169,7 +172,9 @@ class FieldSim:
             if not cells.any():
                 raise ConfigError(f"field.sources[{i}] covers no gas cell; it must be at least one cell ({self.dx * 1e3:g} mm) wide")
             self.mask[cells] = len(self.sources) + 2
-            self.sources.append({"signal": sig, "vel": vel, "dp": dp, "T": T, "dye": dye, "cells": cells,
+            rho = self.p0 / (self.gas.R(dye) * T)
+            self.sources.append({"signal": sig, "vel": vel, "dp": dp, "T": T, "dye": dye, "cells": cells, "c": float(self.gas.sound_speed(rho, self.p0, dye)),
+                                 "rho_c": rho * float(self.gas.sound_speed(rho, self.p0, dye)),
                                  "acoustic": w.flag("plane_wave", False), "label": str(w.raw("label", f"Source {i + 1}" if i else "Source"))})
             w.done()
         for i, (w, (x, y)) in enumerate(zip(specs, spots)):
@@ -178,6 +183,7 @@ class FieldSim:
             w.done()
         self.damping_rate = self._sponge()
         U = np.zeros((5, self.ny, self.nx))
+        U[1], U[2] = (self.rho0 * w * (self.mask != 1) for w in self.wind)
         for i, body in enumerate(s.raw("initial", []) or []):
             w = Spec(body, f"field.initial[{i}]")
             if w.has("pulse"):
@@ -190,12 +196,19 @@ class FieldSim:
                 m = Shape(w).inside(X, Y) & (self.mask != 1)
                 p, T = w.positive("pressure", "pressure", self.p0), w.positive("temperature", "temperature", self.T0)
                 vx, vy = w.list("velocity", "speed", 2, [0.0, 0.0])
-                rho = p / (self.R * T)
-                U[0][m], U[1][m], U[2][m] = rho - self.rho0, rho * vx, rho * vy
-                U[3][m], U[4][m] = (p - self.p0) / (self.gamma - 1) + 0.5 * rho * (vx**2 + vy**2), rho * w.get("dye", "number", 0.0, 0, 1)
+                y = w.get("dye", "number", 0.0, 0, 1)
+                rho = p / (self.gas.R(y) * T)
+                U[0][m], U[1][m], U[2][m], U[3][m], U[4][m] = rho - self.rho0, rho * vx, rho * vy, p - self.p0, rho * y
             w.done()
         self.view = s.choice("show", tuple(VIEWS), "pressure")
         self.duration = s.get("duration", "time", 0.0)
+        self.force_box = None  # write the force on the walls in this box to forces.csv
+        if s.has("force"):
+            w = s.sub("force")
+            self.force_box = w.list("x", "length", 2), w.list("y", "length", 2)
+            w.done()
+            if self.axisymmetric:
+                raise ConfigError("field.force only works without 'axisymmetric: true'")
         s.done()
         self.t, self.steps = 0.0, 0
         self._U0 = U
@@ -239,18 +252,19 @@ class FieldSim:
 
     def _add_pulse(self, U, X, Y, cx, cy, a, sg):
         g = a * np.exp(-((X - cx) ** 2 + (Y - cy) ** 2) / sg**2) * (self.mask != 1)
-        U[3] += g / (self.gamma - 1)
-        U[0] += self.rho0 * ((1 + g / self.p0) ** (1 / self.gamma) - 1)
+        rho, p = self.rho0 + U[0], self.p0 + U[3]
+        U[0] += rho * (np.maximum(1 + g / p, 0.05) ** (1 / self.gamma) - 1)
+        U[3] += np.maximum(g, -0.95 * p)
 
     def _max_speed(self, U):
         rho = self.rho0 + U[0]
-        ke = 0.5 * (U[1] ** 2 + U[2] ** 2) / rho
-        p = np.maximum(self.p0 + (self.gamma - 1) * (U[3] - ke), 1.0)
+        p = np.maximum(self.p0 + U[3], 1.0)
         hi = p.copy()  # pressure jumps between neighbours launch shocks faster than sound
         for ax in (0, 1):
             for k in (1, -1):
                 hi = np.maximum(hi, np.roll(p, k, ax))
-        return float((np.sqrt(self.gamma * p / rho * (1 + 0.86 * (hi / p - 1))) + np.sqrt(2 * ke / rho)).max())
+        c = self.gas.sound_speed(rho, p, np.clip(U[4] / rho, 0, 1))
+        return float((c * np.sqrt(1 + 0.86 * (hi / p - 1)) + np.hypot(U[1], U[2]) / rho).max())
 
     def cell_of(self, x, y):
         return (min(max(int((x - self.x0) / self.dx), 0), self.nx - 1), min(max(int((y - self.y0) / self.dx), 0), self.ny - 1))
@@ -267,38 +281,53 @@ class FieldSim:
         self.probes.append({"id": id, "x": x, "y": y, "cell": (i, j), "label": label or f"{x * 1e3:.0f}, {y * 1e3:.0f} mm", "quantity": quantity})
         return id
 
-    def _drawn(self, X, Y, probe_cells):
+    def _drawn(self, probe_cells):
         """The described walls plus everything drawn by hand; a probe never ends up inside a wall."""
-        m = self._walls.copy()
+        w = self._walls.copy()
+        before = w.phi.copy()
         for pts, width, solid in self.strokes:
-            free = [(j, i) for i, j in probe_cells if m[j, i] == 0]
-            m[near_line(X, Y, pts, max(width, 1.5 * self.dx))] = int(solid)
-            for c in free:
-                m[c] = 0
-        return m
+            w.stroke(pts, max(width, 1.5 * self.dx), solid)
+        for i, j in probe_cells:
+            c = np.s_[max(j - 1, 0):j + 3, max(i - 1, 0):i + 3]
+            if before[c].max() > 0:  # it was in the gas before anything was drawn
+                w.phi[c] = np.maximum(w.phi[c], np.minimum(before[c], 0.75 - np.hypot(w.X[c] - self.x[i], w.Y[c] - self.y[j]) / self.dx))
+        if not self.smooth:  # stair steps: every cell is all gas or all wall
+            f = w.phi
+            full = 0.25 * (f[:-1, :-1] + f[1:, :-1] + f[:-1, 1:] + f[1:, 1:]) <= 0
+            e = np.pad(full, 1, mode="edge")
+            w.near[:] = -1.0
+            w.phi = np.where(e[:-1, :-1] | e[1:, :-1] | e[:-1, 1:] | e[1:, 1:], 0.0, 1.0)
+            w.phi[(e[:-1, :-1] & e[1:, :-1] & e[:-1, 1:] & e[1:, 1:])] = -1.0
+        return w.cells(self.y0, self.axisymmetric)
 
     def edit_walls(self, points, width, solid):
         """Draw or erase walls along a line while the simulation runs. Sources stay; probes stay in gas."""
-        X, Y = np.meshgrid(self.x, self.y)
-        self._change_mask(np.where(near_line(X, Y, points, max(width, 1.5 * self.dx)), int(solid), self.mask))
+        self._live = [*getattr(self, "_live", []), (points, width, solid)]
+        keep, self.strokes = self.strokes, [*self.strokes, *self._live]
+        try:
+            self._change_walls(self._drawn([p["cell"] for p in self.probes]))
+        finally:
+            self.strokes = keep
 
     def set_strokes(self, strokes):
         """Start again from the walls of the description and redraw a list of strokes."""
-        X, Y = np.meshgrid(self.x, self.y)
-        self.strokes = list(strokes)
-        self._change_mask(self._drawn(X, Y, [p["cell"] for p in self.probes]))
+        self.strokes, self._live = list(strokes), []
+        self._change_walls(self._drawn([p["cell"] for p in self.probes]))
 
-    def _change_mask(self, m):
-        m = np.where(self.mask >= 2, self.mask, np.minimum(m, 1))
-        for p in self.probes:
-            m[p["cell"][1], p["cell"][0]] = 0
-        changed = m != self.mask
-        if not changed.any():
-            return
+    def _change_walls(self, cells):
+        m = np.where(self.mask >= 2, self.mask, cells.solid.astype(np.int32))
+        opened = (self.mask == 1) & (m == 0)
+        self.cells, self.mask = cells, m
         U = np.array(self.backend.download(), float)
-        U[:, changed] = 0.0
-        self.mask[:] = m
-        self.backend.set_mask(self.mask)
+        U[:, opened | (m == 1)] = 0.0
+        if self.backend.name == "GPU" and len(cells.table):  # slanted walls need the processor
+            from .cpu import CpuBackend
+
+            speed, self.backend_note = self.backend.speed, "On the processor since a slanted wall was drawn"
+            self.backend = CpuBackend(self)
+            self.backend.speed = speed
+        else:
+            self.backend.set_mask()
         self.backend.upload(U)
         self.backend.speed = max(self.backend.speed, self._max_speed(U))
 
@@ -322,19 +351,20 @@ class FieldSim:
             a = s["signal"](t, dt)
             dp, vx, vy = a * s["dp"], a * s["vel"][0], a * s["vel"][1]
             if s["acoustic"]:  # a wave travelling along `velocity`: pressure follows rho c v
-                dp += self.rho0 * self.c0 * math.copysign(math.hypot(vx, vy), a)
+                dp += s["rho_c"] * math.copysign(math.hypot(vx, vy), a)
             p = self.p0 + dp
-            rho = p / (self.R * s["T"]) if s["T"] != self.T0 else self.rho0 * (p / self.p0) ** (1 / self.gamma)
-            out[k] = rho - self.rho0, vx, vy, dp, s["dye"] * (1.0 if s["signal"].kind == "steady" else min(abs(a), 1.0))
+            y = s["dye"] if self.gas.two else s["dye"] * (1.0 if s["signal"].kind == "steady" else min(abs(a), 1.0))
+            rho = self.rho0 * (p / self.p0) ** (1 / self.gamma) if s["T"] == self.T0 and not self.gas.two else p / (self.gas.R(y) * s["T"])
+            out[k] = rho - self.rho0, vx, vy, dp, y
         return out
 
     # --- time marching -----------------------------------------------------------------------------
     def dt_limit(self):
         s = self.backend.speed
         for q in self.sources:  # sources may be faster than anything in the field yet
-            c = math.sqrt(self.gamma * self.R * q["T"] * max(1.0, 1 + abs(q["dp"]) * q["signal"].gain / self.p0))
+            c = q["c"] * math.sqrt(1 + abs(q["dp"]) * q["signal"].gain / self.p0)
             s = max(s, c + math.hypot(*q["vel"]) * max(q["signal"].gain, 1.0))
-        dt = self.cfl * self.dx / s
+        dt = (min(self.cfl, CUT_CFL) if len(self.cells.table) else self.cfl) * self.dx / s
         nu = self.mu / self.rho0
         return min(dt, 0.2 * self.dx**2 / max(nu * 2, 1e-30))
 
@@ -362,7 +392,7 @@ class FieldSim:
                     D, last = np.exp(-self.damping_rate * dt), dt
                 out = self.backend.advance(dt, src, [p["cell"] for p in self.probes], D)
                 v = self.backend.speed
-                if math.isfinite(v) and v * dt / self.dx <= 1.0:
+                if math.isfinite(v) and v * dt / self.dx <= (0.9 if len(self.cells.table) else 1.0):
                     break
                 self.backend.restore()  # too fast for this step size: repeat with a smaller one
                 dt = min(0.5 * dt, 0.7 * self.dx / v if math.isfinite(v) and v < 1e6 else dt)
@@ -381,21 +411,34 @@ class FieldSim:
 
     # --- results --------------------------------------------------------------------------------------
     def primitives(self, U=None):
+        """Density, velocity in x and y, pressure against ambient, share of the source gas."""
         U = np.asarray(self.backend.download() if U is None else U, float)
         rho = self.rho0 + U[0]
-        u, v = U[1] / rho, U[2] / rho
-        dp = (self.gamma - 1) * (U[3] - 0.5 * rho * (u * u + v * v))
-        if not np.isfinite(dp).all():
+        if not (np.isfinite(U[3]).all() and np.isfinite(rho).all()):
             raise RuntimeError(BROKEN)
-        return rho, u, v, dp, U[4] / rho
+        return rho, U[1] / rho, U[2] / rho, U[3], U[4] / rho
 
     def probe_series(self, samples, probe_index, quantity):
         U = samples[:, probe_index]
         rho = self.rho0 + U[:, 0]
-        u, v = U[:, 1] / rho, U[:, 2] / rho
-        dp = (self.gamma - 1) * (U[:, 3] - 0.5 * rho * (u * u + v * v))
-        return {"sound": dp, "pressure": self.p0 + dp, "density": rho, "velocity": np.hypot(u, v),
-                "temperature": (self.p0 + dp) / (rho * self.R), "velocity_x": u, "velocity_y": v}[quantity]
+        u, v, dp = U[:, 1] / rho, U[:, 2] / rho, U[:, 3]
+        if quantity == "temperature":
+            return self.gas.temperature(rho, self.p0 + dp, U[:, 4] / rho)
+        return {"sound": dp, "pressure": self.p0 + dp, "density": rho, "velocity": np.hypot(u, v), "velocity_x": u, "velocity_y": v}[quantity]
+
+    def force(self, x=(-math.inf, math.inf), y=(-math.inf, math.inf)):
+        """Force of the gas on all walls inside a box, in newtons per metre of depth: (pressure x, pressure y,
+        friction x, friction y). Not meaningful for rings around an axis."""
+        c, (rho, u, v, dp, share) = self.cells, self.primitives()
+        inside = (self.mask != 1) & ((self.x >= x[0]) & (self.x <= x[1])) & ((self.y >= y[0]) & (self.y <= y[1]))[:, None]
+        nx, ny = c.ax[:, 1:] - c.ax[:, :-1], c.ay[1:] - c.ay[:-1]  # wall area seen by each cell, towards the gas
+        T = self.gas.temperature(rho, self.p0 + dp, share)
+        t = T / self.T0
+        mu = self.mu * t**1.5 * (1 + self.gas.table[SU1]) / (t + self.gas.table[SU1])
+        px, py = -(dp * nx * inside).sum() * self.dx, -(dp * ny * inside).sum() * self.dx
+        if self.slip:
+            return px, py, 0.0, 0.0
+        return px, py, (mu * u * c.wu * c.vol * inside).sum(), (mu * v * c.wv * c.vol * inside).sum()
 
     def image(self, view=None):
         """2D array to display, with walls as NaN, and whether zero is the natural centre."""
@@ -405,12 +448,14 @@ class FieldSim:
             a = dp
         elif view == "velocity":
             a = np.hypot(u, v)
+        elif view == "mach":
+            a = np.hypot(u, v) / self.gas.sound_speed(rho, self.p0 + dp, y)
         elif view == "vorticity":
             a = np.gradient(v, self.dx, axis=1) - np.gradient(u, self.dx, axis=0)
         elif view == "schlieren":
             a = np.hypot(np.gradient(rho, self.dx, axis=1), np.gradient(rho, self.dx, axis=0))
         elif view == "temperature":
-            a = (self.p0 + dp) / (rho * self.R)
+            a = self.gas.temperature(rho, self.p0 + dp, y)
         else:
             a = y
         a = np.array(a)
@@ -419,7 +464,7 @@ class FieldSim:
 
 
 # view name -> (diverging?, unit, title)
-VIEWS = {"pressure": (True, "Pa", "Pressure against ambient"), "velocity": (False, "m/s", "Speed of the gas"),
+VIEWS = {"pressure": (True, "Pa", "Pressure against ambient"), "velocity": (False, "m/s", "Speed of the gas"), "mach": (False, "", "Mach number"),
          "vorticity": (True, "1/s", "Rotation (vorticity)"), "schlieren": (False, "kg/m⁴", "Density gradient (schlieren)"),
          "temperature": (False, "K", "Temperature"), "dye": (False, "", "Gas from the source")}
 PROBE_QUANTITIES = ("sound", "pressure", "velocity", "temperature", "density", "velocity_x", "velocity_y")
