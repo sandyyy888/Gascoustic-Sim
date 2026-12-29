@@ -127,6 +127,13 @@ class FieldSim:
         b.done()
         self.mu = self.gas.mu0
         self.slip = not s.flag("no_slip", True)
+        self.les = 0.0  # strength of the turbulence model
+        if s.choice("turbulence", ("none", "les"), "none") == "les":
+            self.les = s.get("turbulence_constant", "number", 0.07, 0, 0.5)
+            if visc == 0:
+                raise ConfigError("field.turbulence needs a viscosity; remove 'viscosity: 0'")
+        elif s.has("turbulence_constant"):
+            raise ConfigError("field.turbulence_constant only means something together with 'turbulence: les'")
         self.cfl = s.get("cfl", "number", 0.8, 0.05, 0.95)
         self.margin = int(s.get("sponge", "number", 24, 0))
         self.x = self.x0 + (np.arange(self.nx) + 0.5) * self.dx
@@ -134,6 +141,7 @@ class FieldSim:
         self.rf = self.y0 + np.arange(self.ny + 1) * self.dx
         X, Y = np.meshgrid(self.x, self.y)
         self.smooth = s.flag("smooth_walls", True)
+        self.wind = s.list("wind", "speed", 2, [0.0, 0.0])  # steady flow of the surroundings
         self._walls = Walls(self.x0, self.y0, self.dx, self.nx, self.ny)
         for i, body in enumerate(s.raw("walls", []) or []):
             w = Spec(body, f"field.walls[{i}]")
@@ -175,6 +183,7 @@ class FieldSim:
             w.done()
         self.damping_rate = self._sponge()
         U = np.zeros((5, self.ny, self.nx))
+        U[1], U[2] = (self.rho0 * w * (self.mask != 1) for w in self.wind)
         for i, body in enumerate(s.raw("initial", []) or []):
             w = Spec(body, f"field.initial[{i}]")
             if w.has("pulse"):

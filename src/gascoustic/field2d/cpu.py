@@ -36,9 +36,11 @@ AXL, IV, WXL, NX, SRC, UX, UY, FR = K.AXL, K.IV, K.WXL, K.NX, K.SRC, K.UX, K.UY,
 CX, CY, TW, BX, NB = K.CX, K.CY, K.TW, K.BX, K.NB
 AROUND = np.array(K.AROUND, np.int32)
 # Columns of the wall states. Density, velocity, p' and share right at the wall; pressure lever in x and y;
-# what to add to the cell's present density, velocity and p' to get to the wall half a step later; changes of
-# density, velocity and p' along the wall per cell
-LEVER, STEP, SLOPE, WCOLS = 5, 7, 11, 15
+# changes of density, velocity and p' along the wall per cell
+LEVER, SLOPE, WCOLS = 5, 7, 11
+QUARTER, THREEQ, PRT = F(0.25), F(0.75), F(0.85)  # the last one: turbulent Prandtl number
+NOTHING = F(1e-25)
+EVERY = 4  # steps of sound between two steps of diffusion
 # rows of the working lines
 E0, FLT, CS, GEO, GM, FX, LS, RS, ROWS = 5, 15, 16, 17, 18, 20, 28, 34, 40
 
@@ -359,14 +361,13 @@ def _update_ring(U, j, i0, q0, n, k, r0, p0, g, two, w, rf):
 
 
 @nb.njit(**INLINE)
-def _wall_flux(w, f, wall, table, c, d, r0, p0, q):
-    """Flux of the gas right at the wall of the cut cell c in column f (mass, normal and tangential momentum,
-    second gas, two energies). What passes "through" a slanted wall in one sweep comes back in the other
-    one, because the gas moves along the wall. The pressure answers to the velocity of this very moment."""
-    z = (w[1, f] + wall[c, STEP + 1 + d]) * table[c, UX + d] + (w[2, f] + wall[c, STEP + 2 - d]) * table[c, UY - d]
+def _wall_flux(wall, c, d, p0):
+    """Flux of the gas right at the wall of the cut cell c (mass, normal and tangential momentum, second gas,
+    two energies). What passes "through" a slanted wall in one sweep comes back in the other one, because
+    the gas moves along the wall and both sweeps use the same state."""
     r, un, ut, p = wall[c, 0], wall[c, 1 + d], wall[c, 2 - d], wall[c, 3]
     fm = r * un
-    return (fm, fm * un + _reflected(w[3, f] + wall[c, STEP + 3], (r0 + w[0, f]) * w[CS, f] * z, p0, q), fm * ut, fm * wall[c, 4],
+    return (fm, fm * un + p, fm * ut, fm * wall[c, 4],
             un * (p0 + p), un * (HALF * r * (un * un + ut * ut) + p0 + p))
 
 
@@ -389,14 +390,14 @@ def _flux_at(w, h):
 @nb.njit(**FAST)
 def _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w):
     """A run that contains cut cells."""
-    lo, hi, wl, wh, q0 = AXL + 2 * d, AXL + 1 + 2 * d, WXL + 2 * d, WXL + 1 + 2 * d, g[G.Q0]
+    lo, hi, wl, wh = AXL + 2 * d, AXL + 1 + 2 * d, WXL + 2 * d, WXL + 1 + 2 * d
     for q in range(n):  # flux times open area; where a wall shades the face, blended with the flux at the wall
         c = cut[j, i0 + q]
         if c < 0:
             continue
         f = NG + q
         before, after = cut[j, i0 + q - 1] if q > 0 else -1, cut[j, i0 + q + 1] if q < n - 1 else -1
-        own = _wall_flux(w, f, wall, table, c, d, r0, p0, q0)
+        own = _wall_flux(wall, c, d, p0)
         if before < 0:  # otherwise done with the cell before
             x = _flux_at(w, f)
             _blend(w, f, ONE - table[c, lo], x, (ZERO, ZERO, ZERO, ZERO, ZERO, ZERO))
@@ -407,7 +408,7 @@ def _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w)
         if q < n - 1:
             _blend(w, f + 1, table[c, wh], x, own)
             if after >= 0 and table[after, wl] > ZERO:
-                _blend(w, f + 1, table[after, wl], x, _wall_flux(w, f + 1, wall, table, after, d, r0, p0, q0))
+                _blend(w, f + 1, table[after, wl], x, _wall_flux(wall, after, d, p0))
     q = 0
     while q < n:
         c = cut[j, i0 + q]
@@ -426,7 +427,7 @@ def _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w)
             rc = HALF * (rf[i] + rf[i + 1])
             ra, rb = rf[i] / rc, rf[i + 1] / rc
         kv, nw = k * table[c, IV], table[c, NX + d]
-        o, a, b = _wall_flux(w, f, wall, table, c, d, r0, p0, q0), _flux_at(w, f), _flux_at(w, f + 1)
+        o, a, b = _wall_flux(wall, c, d, p0), _flux_at(w, f), _flux_at(w, f + 1)
         ro = r0 + U[0, j, i]
         force = wall[c, LEVER + d] + (table[c, SRC] * w[3, f] if axi else ZERO)
         U[0, j, i] -= kv * (rb * b[0] - ra * a[0] - nw * o[0])
@@ -499,7 +500,6 @@ def _wall_states(U, at, cut, table, g, k, wall, first, last):
         rw, uw, vw, pw = r1 + d * s0, u1 + d * s1, v1 + d * s2, p1 + d * s3
         if rw < HALF * r or rw > TWO * r or p0 + pw < HALF * (p0 + p) or p0 + pw > TWO * (p0 + p):
             rw, uw, vw, pw = r, u, v, p
-        ws[STEP], ws[STEP + 1], ws[STEP + 2], ws[STEP + 3] = rw - r, uw - u, vw - v, pw - p
         un = uw * nx + vw * ny
         ps = _reflected(pw, rw * sqrt(c2) * un, p0, q)
         ws[0], ws[1], ws[2], ws[3], ws[4] = max(rw + (ps - pw) / c2, F(0.3) * rw), uw - un * nx, vw - un * ny, ps, y
@@ -544,6 +544,141 @@ def _give(U, j, i, s, d, q, r0):
     U[3, j, i] += (s * d[q, 3] + ke - HALF * (U[1, j, i] ** 2 + U[2, j, i] ** 2) / (r0 + U[0, j, i])) / d[q, 5]
 
 
+@nb.njit(**INLINE)
+def _sutherland(x, m, s):
+    return m * x * sqrt(x) * (ONE + s) / (x + s)
+
+
+@nb.njit(**FAST)
+def _primitives(U, solid, g, Q, rim, a, b):
+    """Velocity, temperature and share of the source gas with a rim of one cell: the edge repeated, times
+    rim[side, quantity], which turns the velocity round behind a wall."""
+    p0, r0, nx = g[G.P0], g[G.RHO0], U.shape[2]
+    r1, dr = g[G.R1], g[G.DR]
+    for j in range(a, b):
+        R, X, Z, P, C, S = U[0, j], U[1, j], U[2, j], U[3, j], U[4, j], solid[j]
+        u, v, T, Y = Q[0, j + 1, 1:nx + 1], Q[1, j + 1, 1:nx + 1], Q[2, j + 1, 1:nx + 1], Q[3, j + 1, 1:nx + 1]
+        for i in range(nx):
+            ir = ONE / (r0 + R[i])
+            y = C[i] * ir
+            u[i], v[i], Y[i] = S[i] * X[i] * ir, S[i] * Z[i] * ir, y
+            T[i] = (p0 + P[i]) * ir / (r1 + y * dr)
+        for q in range(4):
+            Q[q, j + 1, 0], Q[q, j + 1, nx + 1] = rim[0, q] * Q[q, j + 1, 1], rim[1, q] * Q[q, j + 1, nx]
+
+
+@nb.njit(**FAST)
+def _viscosity(U, g, Q, M, cs, dx, axi, rf, a, b):
+    """Viscosity M[0], conductivity M[1] and turbulent share M[2] of every cell. Turbulence below the size
+    of a cell: Vreman's model (2004), silent in plain shear and in still gas."""
+    nx = U.shape[2]
+    r0, two, t0, ip = g[G.RHO0], g[G.TWO] > ZERO, ONE / g[G.T0], ONE / g[G.PR]
+    m1, s1, m2, s2, r1, dr = g[G.MU1], g[G.SU1], g[G.MU2], g[G.SU2], g[G.R1], g[G.DR]
+    for j in range(a, b):
+        R, mu, lam, mt = U[0, j], M[0, j + 1, 1:nx + 1], M[1, j + 1, 1:nx + 1], M[2, j + 1, 1:nx + 1]
+        T, Y = Q[2, j + 1, 1:nx + 1], Q[3, j + 1, 1:nx + 1]
+        if two:
+            for i in range(nx):
+                x, rm = T[i] * t0, r1 + Y[i] * dr
+                m = _sutherland(x, m1, s1)
+                mu[i] = m + Y[i] * (_sutherland(x, m2, s2) - m)
+                lam[i] = rm * (ONE + ONE / _gm1(rm * T[i], Y[i], g, True))  # heat capacity cp, for now
+        else:
+            for i in range(nx):
+                mu[i] = _sutherland(T[i] * t0, m1, s1)
+                lam[i] = r1 * (ONE + ONE / _gm1(r1 * T[i], ZERO, g, False))
+        if cs > ZERO:
+            u, v, us, un, vs, vn = Q[0, j + 1], Q[1, j + 1], Q[0, j], Q[0, j + 2], Q[1, j], Q[1, j + 2]
+            ring = ONE / (rf[j] + rf[j + 1]) if axi else ZERO  # stretching of rings
+            for i in range(nx):
+                ux, uy, vx, vy = HALF * (u[i + 2] - u[i]), HALF * (un[i + 1] - us[i + 1]), HALF * (v[i + 2] - v[i]), HALF * (vn[i + 1] - vs[i + 1])
+                w = TWO * v[i + 1] * ring
+                b1, b2, b3, bx = ux * ux + uy * uy, vx * vx + vy * vy, w * w, ux * vx + uy * vy
+                mt[i] = cs * dx * (r0 + R[i]) * sqrt(max(b1 * b2 - bx * bx + (b1 + b2) * b3, ZERO) / (b1 + b2 + b3 + TINY))
+            for i in range(nx):
+                lam[i] *= mu[i] * ip + mt[i] / PRT
+                mu[i] += mt[i]
+        else:
+            for i in range(nx):
+                lam[i] *= mu[i] * ip
+        for q in range(3):
+            M[q, j + 1, 0], M[q, j + 1, nx + 1] = M[q, j + 1, 1], M[q, j + 1, nx]
+
+
+@nb.njit(**FAST)
+def _face(n, c, Q, M, un, ut, ja, ia, jb, ib, dj, di, sc, X):
+    """Fluxes through n faces between the cells (ja, ia..) and (jb, ib..); un, ut: rows of Q that hold the
+    velocity across and along the face; (dj, di): one step along the face. c: open part of the faces."""
+    a, b, p, q = Q[un, ja, ia:ia + n], Q[un, jb, ib:ib + n], Q[ut, ja, ia:ia + n], Q[ut, jb, ib:ib + n]
+    ta, tb, ya, yb = Q[2, ja, ia:ia + n], Q[2, jb, ib:ib + n], Q[3, ja, ia:ia + n], Q[3, jb, ib:ib + n]
+    ma, mb, la, lb = M[0, ja, ia:ia + n], M[0, jb, ib:ib + n], M[1, ja, ia:ia + n], M[1, jb, ib:ib + n]
+    a1, a2 = Q[un, ja + dj, ia + di:ia + di + n], Q[un, ja - dj, ia - di:ia - di + n]
+    b1, b2 = Q[un, jb + dj, ib + di:ib + di + n], Q[un, jb - dj, ib - di:ib - di + n]
+    p1, p2 = Q[ut, ja + dj, ia + di:ia + di + n], Q[ut, ja - dj, ia - di:ia - di + n]
+    q1, q2 = Q[ut, jb + dj, ib + di:ib + di + n], Q[ut, jb - dj, ib - di:ib - di + n]
+    f0, f1, f2, f3 = X[0], X[1], X[2], X[3]
+    for i in range(n):
+        m = c[i] * HALF * (ma[i] + mb[i])
+        d, e = b[i] - a[i], QUARTER * (p1[i] + q1[i] - p2[i] - q2[i])
+        tn = m * (TWO * d - TWOTHIRDS * (d + e))
+        tt = m * (q[i] - p[i] + QUARTER * (a1[i] + b1[i] - a2[i] - b2[i]))
+        f0[i], f1[i], f3[i] = tn, tt, m * sc * (yb[i] - ya[i])
+        f2[i] = HALF * (tn * (a[i] + b[i]) + tt * (p[i] + q[i]) + c[i] * (la[i] + lb[i]) * (tb[i] - ta[i]))
+
+
+@nb.njit(**FAST)
+def _spread(U, g, Q, M, ax, ay, iv, wu, wv, s, dx, rf, axi, law, a, b):
+    """One explicit step of friction, conduction and mixing for the rows a..b. s = dt / dx^2."""
+    nx = U.shape[2]
+    p0, r0, sc, two = g[G.P0], g[G.RHO0], ONE / g[G.SC], g[G.TWO] > ZERO
+    X, B, A = np.zeros((4, nx + 1), F), np.zeros((4, nx), F), np.zeros((4, nx), F)
+    if b > a:
+        _face(nx, ay[a], Q, M, 1, 0, a, 1, a + 1, 1, 0, 1, sc, B)
+    for j in range(a, b):
+        _face(nx + 1, ax[j], Q, M, 0, 1, j + 1, 0, j + 1, 1, 1, 0, sc, X)
+        _face(nx, ay[j + 1], Q, M, 1, 0, j + 1, 1, j + 2, 1, 0, 1, sc, A)
+        rc = HALF * (rf[j] + rf[j + 1]) if axi else ONE
+        ab, at, hoop = (rf[j] / rc, rf[j + 1] / rc, TWO * s / (rc * rc)) if axi else (ONE, ONE, ZERO)
+        R, Mx, My, P, C, V, wa, wb = U[0, j], U[1, j], U[2, j], U[3, j], U[4, j], iv[j], wu[j], wv[j]
+        u, v, T, Y, mu, mt = Q[0, j + 1, 1:nx + 1], Q[1, j + 1, 1:nx + 1], Q[2, j + 1, 1:nx + 1], Q[3, j + 1, 1:nx + 1], M[0, j + 1, 1:nx + 1], M[2, j + 1, 1:nx + 1]
+        x0, x1, x2, x3 = X[0], X[1], X[2], X[3]
+        t0, t1, t2, t3, o0, o1, o2, o3 = A[0], A[1], A[2], A[3], B[0], B[1], B[2], B[3]
+        for i in range(nx):
+            r, k = r0 + R[i], s * V[i]
+            m = mu[i] - mt[i]
+            if law:  # turbulent friction at walls that the cells do not resolve: the 1/7 power law
+                q = r * sqrt(u[i] * u[i] + v[i] * v[i]) * dx / m
+                m *= max(ONE, F(0.02435) * sqrt(q) * sqrt(sqrt(q)))
+            x = Mx[i] + k * (x0[i + 1] - x0[i] + at * t1[i] - ab * o1[i])
+            y = My[i] + k * (x1[i + 1] - x1[i] + at * t0[i] - ab * o0[i])
+            e = k * (x2[i + 1] - x2[i] + at * t2[i] - ab * o2[i])
+            c = k * (x3[i + 1] - x3[i] + at * t3[i] - ab * o3[i])
+            x /= ONE + s * m * wa[i] / r  # a wall holds on to the gas
+            y /= ONE + (s * m * wb[i] + hoop * mu[i]) / r
+            ke = HALF * (Mx[i] * Mx[i] + My[i] * My[i] - x * x - y * y) / r
+            rm = g[G.R1] + Y[i] * g[G.DR]
+            gm = _gm1(rm * T[i], Y[i], g, True) if two else _gm1(rm * T[i], ZERO, g, False)
+            Mx[i], My[i] = x, y
+            C[i] += c
+            # light molecules that move in take more room than the heavy ones that leave
+            P[i] += gm * (e + ke) + (ONE + gm) * T[i] * g[G.DR] * c
+        A, B = B, A
+
+
+@nb.njit(**PAR)
+def diffuse(U, solid, g, Q, M, rim, ax, ay, iv, wu, wv, s, cs, dx, rf, axi, law, nt):
+    ny = U.shape[1]
+    for t in nb.prange(nt):
+        _primitives(U, solid, g, Q, rim, ny * t // nt, ny * (t + 1) // nt)
+    for q in range(4):
+        Q[q, 0], Q[q, ny + 1] = rim[2, q] * Q[q, 1], rim[3, q] * Q[q, ny]
+    for t in nb.prange(nt):
+        _viscosity(U, g, Q, M, cs, dx, axi, rf, ny * t // nt, ny * (t + 1) // nt)
+    M[:3, 0], M[:3, ny + 1] = M[:3, 1], M[:3, ny]
+    for t in nb.prange(nt):
+        _spread(U, g, Q, M, ax, ay, iv, wu, wv, s, dx, rf, axi, law, ny * t // nt, ny * (t + 1) // nt)
+
+
 @nb.njit(**PAR)
 def transpose(A, B, swap):
     """B[v, i, j] = A[v, j, i], exchanging the two momentum components."""
@@ -554,16 +689,18 @@ def transpose(A, B, swap):
             t = (0, 2, 1, 3, 4)[v] if swap else v
             for j in range(ny):
                 for i in range(16 * b, min(16 * b + 16, nx)):
-                    B[t, i, j] = A[v, j, i]
+                    x = A[v, j, i]
+                    B[t, i, j] = x if abs(x) > NOTHING else ZERO  # processors crawl through denormal numbers
 
 
 @nb.njit(**PAR)
-def damp(U, D):
-    """Sponge layers: deviations fade to zero towards open borders, so nothing is reflected."""
+def damp(U, D, mx, my):
+    """Sponge layers: deviations from the surroundings (with their wind) fade towards open borders."""
     for j in nb.prange(U.shape[1]):
         for v in range(5):
+            m = mx if v == 1 else my if v == 2 else ZERO
             for i in range(U.shape[2]):
-                U[v, j, i] *= D[j, i]
+                U[v, j, i] = m + (U[v, j, i] - m) * D[j, i]
 
 
 @nb.njit(**STRICT)
@@ -589,7 +726,9 @@ class CpuBackend:
         self.work = np.zeros((nt, ROWS, max(s.nx, s.ny) + 2 * NG + 2), F)
         self.rf = s.rf.astype(F) / F(s.dx)
         self.set_mask()
+        self.Q, self.M = np.zeros((4, s.ny + 2, s.nx + 2), F), np.zeros((3, s.ny + 2, s.nx + 2), F)
         self.flip = False
+        self.count = 0
         self.speed = s.c0
         self.saved = None
 
@@ -612,6 +751,22 @@ class CpuBackend:
         kind = s.mask.astype(np.int32)
         both = lambda a, b: (np.ascontiguousarray(a), np.ascontiguousarray(b.T))  # noqa: E731
         self.kind, self.stop, self.cut = both(kind, kind), both(sx, sy), both(cut, cut)
+        ax, ay = c.ax.astype(F), c.ay.astype(F)
+        ax[:, 0] = ax[:, -1] = ay[0] = ay[-1] = 0  # nothing diffuses through the borders of the field
+        self.gas = (s.mask != 1).astype(F)
+        self.rim = np.ones((4, 4), F)
+        for side, bc in enumerate(s.bc):
+            if bc != OPEN:
+                self.rim[side, side // 2] = -1
+                self.rim[side, 1 - side // 2] = 1 if bc == AXIS or s.slip else -1
+        self.open = (ax, ay, np.where(c.vol > 0, 1 / np.maximum(c.vol, 0.05), 0).astype(F))
+        wu, wv = c.wu.copy(), c.wv.copy()
+        if s.slip:
+            wu[:], wv[:] = 0, 0
+        else:  # borders of the field that are walls
+            for side, line in enumerate((wv[:, 0], wv[:, -1], wu[0], wu[-1])):
+                line += 2.0 * (s.bc[side] == WALL)
+        self.drag = (wu.astype(F), wv.astype(F))
         self.busy = ((cut >= 0).any(1).astype(np.uint8), (cut >= 0).any(0).astype(np.uint8))
 
     def upload(self, U):
@@ -621,16 +776,17 @@ class CpuBackend:
         return self.U
 
     def save(self):
-        self.saved = (self.U.copy(), self.flip)
+        self.saved = (self.U.copy(), self.flip, self.count)
 
     def restore(self):
-        self.U[:], self.flip = self.saved
+        self.U[:], self.flip, self.count = self.saved
 
     def advance(self, dt, sources, probes, damping):
         """Take len(sources) steps of size dt; returns probe samples [steps, probes, 5]."""
         s, g = self.s, self.s.gas.table
         out = np.empty((len(sources), len(probes), 5))
         k = F(dt / s.dx)
+        every = max(1, min(EVERY, int(0.08 * s.dx**2 * s.rho0 / max(s.mu * dt, 1e-30))))
         sp = np.zeros(self.work.shape[0], F)
         damping = None if damping is None else damping.astype(F)
         for n, src in enumerate(sources):
@@ -648,8 +804,11 @@ class CpuBackend:
                     share_out(self.T, *self.pairs[1], self.share, g, self.old)
                     transpose(self.T, self.U, True)
             self.flip = not self.flip
+            self.count += 1
+            if s.mu > 0 and self.count % every == 0:
+                diffuse(self.U, self.gas, g, self.Q, self.M, self.rim, *self.open, *self.drag, F(every * dt / s.dx**2), F(s.les), F(s.dx), self.rf, s.axisymmetric, s.les > 0, self.work.shape[0])
             if damping is not None:
-                damp(self.U, damping)
+                damp(self.U, damping, F(s.rho0 * s.wind[0]), F(s.rho0 * s.wind[1]))
             for q, (i, j) in enumerate(probes):
                 out[n, q] = self.U[:, j, i]
         self.speed = float(sp.max()) if finite(self.U) else np.nan
