@@ -42,7 +42,8 @@ export class Bench {
 
   // --- one picture; called for every picture of the screen, works only when there is something to do -----------
   tick(now) {
-    if (this.off) return; this.catchUp(); if (this.wantFit && this.w > 40) { this.wantFit = false; this.fit(); }
+    if (this.off) return; if ((this.act || this.dirty.mid) && now - (this.lastStep || 0) < 14) return; this.lastStep = now; // 60 steps per second are plenty for the board; the graphs come first
+    this.catchUp(); if (this.wantFit && this.w > 40) { this.wantFit = false; this.fit(); }
     const D = this.dirty; if (D.mid) { D.mid = false; D.low = true; this.drawMid(); }
     if (D.low || (this.live.cap && !this.frozen && now - this.lastLive >= LIVE_MS)) { D.low = false; this.lastLive = now; this.live.step(); this.drawLow(); }
     if (D.top) { D.top = false; this.drawTop(); }
@@ -81,7 +82,7 @@ export class Bench {
   ctx(id, run) { const p = this.doc.model.parts[id], t = this.doc.type(id), c = context(t, p, DARK, run ? this.live.of(id, t) : null, (k) => this.doc.value(id, k)); if (run) Object.assign(c, this.live.motion(id)); if (c.lift == null && t.id === 'flap') c.lift = this.doc.value(id, 'open'); if (t.id === 'knob') { const lo = this.doc.value(id, 'lo'), hi = this.doc.value(id, 'hi'); c.level = (this.doc.value(id, 'value') - lo) / (hi - lo || 1); } c.used = (q) => q === 'in' || q === 'out' || this.doc.taken(id, q).length > 0; return c; }
   gasOfPart(g, id, run) {
     const p = this.doc.model.parts[id], t = this.doc.type(id); if (!this.seen(box(t, p))) return; const [w, h] = sizeOf(t, p); this.into(g, p);
-    g.fillStyle = FIELD; g.fillRect(-w / 2 + 0.5, -h / 2 + 0.5, w - 1, h - 1); paint(g, p.type, this.ctx(id, run), 'gas'); g.restore();
+    if (!this.mounted(id)) { g.fillStyle = FIELD; g.fillRect(-w / 2 + 0.5, -h / 2 + 0.5, w - 1, h - 1); } paint(g, p.type, this.ctx(id, run), 'gas'); g.restore();
   }
 
   drawMid() { // outlines
@@ -91,9 +92,10 @@ export class Bench {
     for (const id of this.order()) if (!this.floats(id)) this.artOf(g, id);
     for (const c of m.comments) this.comment(g, c); this.labels(g); this.badges(g);
   }
+  mounted(id) { const s = this.doc.hostOf(id); return !!s && this.doc.port(id, s.port)?.kind === 'mount'; } // sits in a wall, which stays visible around it
   artOf(g, id) {
     const p = this.doc.model.parts[id], t = this.doc.type(id), b = box(t, p); if (!this.seen(b)) return; const [w, h] = sizeOf(t, p); this.into(g, p);
-    g.save(); g.globalCompositeOperation = 'destination-out'; g.fillRect(-w / 2 + 1.5, -h / 2 + 1.5, w - 3, h - 3); g.restore(); paint(g, p.type, this.ctx(id, false), 'art');
+    if (!this.mounted(id)) { g.save(); g.globalCompositeOperation = 'destination-out'; g.fillRect(-w / 2 + 1.5, -h / 2 + 1.5, w - 3, h - 3); g.restore(); } paint(g, p.type, this.ctx(id, false), 'art');
     g.restore(); for (const q of t.ports) if (!q.strip && !this.doc.taken(id, q.id).length && this.view.k > 0.4 && t.id !== 'junction') this.port(g, p, t, q, 2.7, DARK.soft, FIELD);
   }
   port(g, p, t, q, r, line, fill) { // the shape tells the kind: ring gas, square shaft, triangle signal, diamond mount
