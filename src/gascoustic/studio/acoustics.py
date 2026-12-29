@@ -220,7 +220,8 @@ def insertion_loss(raw, element="muffler", speeds=(3000.0,), mic="", overrides=N
 # --- performance maps -----------------------------------------------------------------------------------------------
 def performance_map(raw, speeds, loads=(0.15, 0.25, 0.35, 0.5, 0.7, 1.0), overrides=None, point=None, outputs=("bsfc", "ve", "dba"), rate=20000.0, n=None, cancel=None, progress=None) -> dict:
     """Part-load map: every speed at several throttle positions. Values are given over speed and mean
-    effective pressure, on the points that were run (`rpm`, `bmep`) and on a regular grid for contour lines."""
+    effective pressure, on the points that were run (`rpm`, `bmep`) and on a regular grid for contour lines.
+    Values are only meaningful inside `region`, between the lightest and the full load that were run."""
     speeds, loads = [float(v) for v in speeds], [float(v) for v in loads]
     want = ["bmep", "torque", "power", *outputs]
     jobs = [(r, t) for r in speeds for t in loads]
@@ -243,9 +244,10 @@ def performance_map(raw, speeds, loads=(0.15, 0.25, 0.35, 0.5, 0.7, 1.0), overri
             g = np.isfinite(b) & np.isfinite(v)
             if g.sum() > 1:
                 o = np.argsort(b[g])
-                G[i] = np.interp(y, b[g][o], v[g][o], left=math.nan, right=math.nan)
+                G[i] = np.interp(y, b[g][o], v[g][o])
         grid[k] = G
-    return {"rpm": np.array(speeds), "throttle": np.array(loads), "points": Z, "bmep": y, "grid": grid}
+    region = {"x": np.array(speeds), "top": np.nanmax(Z["bmep"], 1), "bottom": np.maximum(np.nanmin(np.where(np.isfinite(Z["bsfc"]) if "bsfc" in Z else np.isfinite(Z["bmep"]), Z["bmep"], np.inf), 1), 0.0)}
+    return {"rpm": np.array(speeds), "throttle": np.array(loads), "points": Z, "bmep": y, "grid": grid, "region": region}
 
 
 def contours(x, y, Z, levels) -> list:

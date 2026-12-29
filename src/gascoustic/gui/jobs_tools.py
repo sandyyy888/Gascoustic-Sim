@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..config import preset_names
 from ..net.simulation import SimulationError
 from ..studio.evaluate import Cancelled, Output, chambers, description, simulate, verify
 from ..units import ConfigError
@@ -176,7 +177,7 @@ def _context(job):
             "cylinders": [n for n, d in net.nodes.items() if d.get("cyl") is not None], "pipes": [q.id for q in net.pipes], "mics": _mics(p),
             "elements": [next(iter(i)) for i in system if isinstance(i, dict)] if isinstance(system, list) else [], "ends": ends,
             "outputs": [{"id": k, "label": v[0], "unit": v[1]} for k, v in FIGURES.items() if engine and k != "rpm"] + [{"id": k, "label": v[0], "unit": v[1]} for k, v in SOUNDS.items() if k != "pitch" or not engine],
-            "redline": float(net.meta.get("redline", 7000)), "idle": float(net.meta.get("idle", 1000)), "rpm": float(job.live.session.sim.rpm) if job.live.session is not None and engine else 0.0}
+            "presets": preset_names(), "redline": float(net.meta.get("redline", 7000)), "idle": float(net.meta.get("idle", 1000)), "rpm": float(job.live.session.sim.rpm) if job.live.session is not None and engine else 0.0}
 
 
 def _mics(project):
@@ -202,7 +203,7 @@ def _volumes(job):
     for n in chambers(s):
         c = geometry_of(s, n)
         out.append({"id": n, "V": indicator(cyc, n, 1.0)["V"], "vdisp": c["vdisp"], "period": c["period"], "phase": c["phase"]})
-    return {"cylinders": out, "first_phase": float(s.net.meta["phases"][0])}
+    return {"cylinders": out, "first_phase": float(s.net.meta["phases"][0]), "probes": job.live._probe_items() if job.live.session is not None else []}
 
 
 @tool("read_data", heavy=False)
@@ -247,6 +248,22 @@ def _import_pipe(job, file=None, unit="mm"):
     with tempfile.TemporaryDirectory() as d:
         s = pipe_from_file(_file(file or {}, d), unit)
     return {"name": s.name, "length": s.length, "volume": s.volume, "bend": s.bend, "s": s.s, "diameter": s.diameter, "centre": s.centre, "yaml": s.yaml(), "note": s.note, "profile": s.profile()}
+
+
+@tool("use_pipe", heavy=False)
+def _use_pipe(job, path="", profile=()):
+    """The description with an imported shape in place of the length and diameter of a pipe."""
+    from ..studio import settings
+
+    raw = job.raw
+    now = settings.get(raw, path)
+    if not isinstance(now, dict):
+        raise ConfigError(f"the description has no pipe '{path}'")
+    new = {k: v for k, v in now.items() if k not in ("length", "diameter", "profile")}
+    new["profile"] = [[f"{x * 1e3:.1f} mm", f"{d * 1e3:.2f} mm"] for x, d in profile]
+    settings.put(raw, path, new)
+    verify(raw)
+    return {"text": settings.patched(job.live.text, {path: new})}
 
 
 # --- calculations ----------------------------------------------------------------------------------------------
@@ -387,9 +404,9 @@ def _map(job, speeds="", loads="", output="bsfc", at=None, rate=20000.0):
     point = {k: v for k, v in job.point(at).items() if k != "throttle"}
     m = performance_map(job.raw, _speeds(speeds, "1500:6000:750"), _speeds(loads, "0.15,0.25,0.35,0.5,0.7,1"), None, point, [output], rate, None, job.stop, lambda i, n, r: job.tell(i / n, f"{i} of {n} points"))
     G, y = m["grid"][output] * o.factor, m["bmep"] / 1e5
-    g = G[np.isfinite(G)]
-    lo, hi = (float(g.min()), float(np.quantile(g, 0.88)) if output == "bsfc" else float(g.max())) if g.size else (0.0, 1.0)
-    return {"rpm": m["rpm"], "throttle": m["throttle"], "bmep": y, "grid": matrix(G), "lo": lo, "hi": hi, "label": o.label, "unit": o.unit, "contours": contours(m["rpm"], y, G, nice(lo, hi, 8)),
+    g = m["points"][output][np.isfinite(m["points"][output])] * o.factor
+    lo, hi = (float(g.min()), float(np.quantile(g, 0.85)) if output == "bsfc" else float(g.max())) if g.size else (0.0, 1.0)
+    return {"rpm": m["rpm"], "throttle": m["throttle"], "bmep": y, "grid": matrix(G), "lo": lo, "hi": hi, "label": o.label, "unit": o.unit, "contours": contours(m["rpm"], y, G, nice(lo, hi, 8)), "region": {"x": m["rpm"], "top": m["region"]["top"] / 1e5, "bottom": m["region"]["bottom"] / 1e5},
             "points": {"bmep": m["points"]["bmep"] / 1e5, "value": m["points"][output] * o.factor, "power": m["points"]["power"] / 1e3}}
 
 

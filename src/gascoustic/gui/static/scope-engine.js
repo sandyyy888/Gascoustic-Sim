@@ -384,3 +384,5 @@ export class ScopeEngine {
     this.post({ type: 'values', a: o.slice(0, k), v: this.v, t: this.t });
   }
 }
+
+export { Fft, Ring, niceStep }; // also used by the live tools

@@ -265,9 +265,10 @@ def cmd_map(a):
             _write_csv(a.out, ["rpm", "throttle", *(f"{Output.of(q).label} [{Output.of(q).unit}]" for q in m["points"])],
                        [[r, t, *(m["points"][q][i, j] * Output.of(q).factor for q in m["points"])] for i, r in enumerate(m["rpm"]) for j, t in enumerate(m["throttle"])])
         else:
-            g = G[np.isfinite(G)]
-            lo, hi = float(np.quantile(g, 0.0)), float(np.quantile(g, 0.85))
-            svg = heat_map(G.T, m["rpm"], y, "Engine speed, rpm", "Mean effective pressure, bar", f"{name}: {o.label.lower()}", o.unit, limits=(lo, hi), w=900, h=560, lines=contours(m["rpm"], y, G, nice(lo, hi, 8)))
+            g = m["points"][k][np.isfinite(m["points"][k])] * o.factor
+            lo, hi = float(g.min()), float(np.quantile(g, 0.85) if k == "bsfc" else g.max())
+            region = {**m["region"], "top": m["region"]["top"] / 1e5, "bottom": m["region"]["bottom"] / 1e5}
+            svg = heat_map(G.T, m["rpm"], y, "Engine speed, rpm", "Mean effective pressure, bar", f"{name}: {o.label[:1].lower() + o.label[1:]}", o.unit, limits=(lo, hi), w=900, h=560, lines=contours(m["rpm"], y, G, nice(lo, hi, 8)), region=region)
             _out(a.out).write_text(svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', 1), encoding="utf-8")
             _say(f"  written to {a.out}")
 

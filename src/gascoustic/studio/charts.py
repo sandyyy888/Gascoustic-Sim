@@ -151,7 +151,7 @@ def png(rgb) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(raw, 6)) + part(b"IEND", b"")
 
 
-def heat_map(z, x, y, xlabel="", ylabel="", title="", unit="", middle=None, w=520, h=330, limits=None, marks=(), xlog=False, lines=()) -> str:
+def heat_map(z, x, y, xlabel="", ylabel="", title="", unit="", middle=None, w=520, h=330, limits=None, marks=(), xlog=False, lines=(), region=None) -> str:
     """A table z[y, x] as colours. middle: value that is neutral (diverging colours), otherwise light to dark."""
     z, x, y = np.asarray(z, float), np.asarray(x, float), np.asarray(y, float)
     if z.size and min(z.shape) > 1:  # onto a fine regular grid, so that the picture fits the axes exactly
@@ -185,13 +185,19 @@ def heat_map(z, x, y, xlabel="", ylabel="", title="", unit="", middle=None, w=52
     o += [_text((left + w - right) / 2, h - 6, xlabel, "middle"), _text(0, 0, ylabel, "middle", extra=f' transform="translate(13 {top + ph / 2}) rotate(-90)"')]
     for a, b, t in marks:
         o.append(f'<path d="M{px(b):.1f} {top}v{ph}" stroke="{PAPER}" stroke-opacity=".7"/>' + (_text((px(a) + px(b)) / 2, top - 5, t, "middle", 11) if px(b) - px(a) > 7 * len(t) else ""))
-    for lv, polys in lines:  # contour lines with their value
-        for p in polys:
-            if len(p) < 3:
-                continue
-            o.append('<path d="' + "".join(f"{'L' if k else 'M'}{px(a):.1f} {py(b):.1f}" for k, (a, b) in enumerate(p)) + f'" fill="none" stroke="{INK}" stroke-width="1.1"/>')
-        if polys:
-            p = max(polys, key=len)
+    path = lambda pts: "".join(f"{'L' if k else 'M'}{px(a):.1f} {py(b):.1f}" for k, (a, b) in enumerate(pts))  # noqa: E731
+    for lv, polys in lines:  # contour lines
+        o += [f'<path d="{path(p)}" fill="none" stroke="{INK}" stroke-width="1.1"/>' for p in polys if len(p) > 2]
+    inside = lambda a, b: True  # noqa: E731
+    if region:  # the map ends at the full-load curve
+        rx, hi_, lo_ = region["x"], region["top"], region["bottom"]
+        for edge, yy in ((hi_, y[-1]), (lo_, y[0])):
+            o.append(f'<path d="{path([(rx[0], yy), *zip(rx, edge), (rx[-1], yy)])}Z" fill="#e2e5e5"/>')
+        o.append(f'<path d="{path(zip(rx, hi_))}" fill="none" stroke="{INK}" stroke-width="2"/>')
+        inside = lambda a, b: np.interp(a, rx, lo_) < b < np.interp(a, rx, hi_)  # noqa: E731
+    for lv, polys in lines:
+        p = [q for w_ in polys for q in w_ if inside(*q)]
+        if len(p) > 2:
             a, b = p[len(p) // 2]
             o.append(f'<rect x="{px(a) - 15:.1f}" y="{py(b) - 8:.1f}" width="30" height="15" rx="2" fill="{PAPER}" fill-opacity=".86"/>' + _text(px(a), py(b) + 4, label(lv), "middle", 12, INK, 600))
     bar = base64.b64encode(png(cmap[::-1].reshape(256, 1, 3))).decode()

@@ -10,6 +10,10 @@ const state = { project: null, listen: ['mic', 0], paused: false, frozen: false,
 let ws, retry = 0;
 const send = (cmd, args = {}) => { if (ws?.readyState === 1) ws.send(JSON.stringify({ cmd, ...args })); };
 
+// --- for the tools (tools.js) ------------------------------------------------------------------
+const taps = new Map(); // message type -> listeners; 'stream' gets a copy of every block of live data
+const api = { send, on: (type, f) => { if (!taps.has(type)) taps.set(type, new Set()); taps.get(type).add(f); return () => taps.get(type).delete(f); }, model: () => null, project: () => state.project, selection: () => [] };
+
 // --- views ------------------------------------------------------------------------------------
 const stage = new Stage($('stage'), $('legend'), $('tip'), {
   pick: (h) => probeMenu(h),
@@ -39,6 +43,7 @@ function onBinary(buf) {
   const v = new DataView(buf), type = v.getUint32(0, true), hl = v.getUint32(4, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl)));
   let o = 8 + hl;
   if (type === 5) { // the stream: sound for the loudspeaker, everything else for the graphs
+    for (const f of taps.get('stream') || []) f(buf.slice(0));
     if (state.player && state.sound && head.na) { const x = new Float32Array(buf, o, head.na).slice(); state.player.port.postMessage(x, [x.buffer]); }
     scopes.data(buf);
   } else if (type === 1) { if (state.player) { const x = new Float32Array(buf, o, head.n).slice(); state.player.port.postMessage(x, [x.buffer]); } }
@@ -68,7 +73,7 @@ function onJson(m) {
     sweep: () => { if (m.reset) { state.sweeps = [...state.sweeps.slice(-1), []]; } else state.sweeps.at(-1).push(m.point); showSweep(); },
     field: () => field?.info(m),
   }[m.type];
-  f?.();
+  f?.(); for (const t of taps.get(m.type) || []) t(m);
 }
 
 // --- project ------------------------------------------------------------------------------------
@@ -321,5 +326,6 @@ function frame(now) {
 }
 document.fonts.load(`500 14px ${FONT}`).finally(() => requestAnimationFrame(frame));
 window.addEventListener('resize', () => { if (stage.cap) stage.drawLegend(); showSweep(); });
+import('./tools-mount.js').then((m) => m.mountTools($('btn-tools'), api));
 connect();
 export { QUANTITY };
