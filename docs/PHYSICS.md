@@ -51,37 +51,64 @@ warm-up sped up so that you do not have to wait.
 **Openings to the outside** carry the radiation impedance of an unflanged or flanged pipe (Silva et
 al. 2009, after Levine and Schwinger), which sets end correction, damping and radiated sound.
 
-**Junctions** have no volume: one pressure is found for which everything that flows in flows out,
-including the momentum of streams meeting at an angle. **Valves, throttles, orifices** use
-compressible nozzle flow with choking. **Perforated walls** and **tone holes** also carry the inertia
-of the air in the hole.
+**Junctions** have no volume: one pressure is found for which everything that flows in flows out, including the momentum of streams meeting at
+an angle. **Restrictions** (orifices, throttles, wastegates) use compressible nozzle flow with choking and lose what a widening jet loses
+(Borda-Carnot). **Perforated walls** and **tone holes** also carry the inertia of the air in the hole. **Intake ports** in a cylinder head warm the
+charge about twice as fast as a plain pipe (Depcik and Assanis 2002).
+
+**Turbulence in pipes.** Each cell also transports the energy k of its eddies. Wall friction, bends and the jets behind valves feed it, eddies of the
+pipe's size drain it. It drives mixing and heat transfer, and it is the source of the flow noise. This is a model with one extra equation; the
+eddies themselves are not calculated.
+
+## Machines
+
+* **Valves on cams** are one mass on a spring, pushed by an elastic valve train that can push but not pull. Gas pressure acts on the head. They
+  float above the speed their spring allows and bounce when they land too hard.
+* **Compressor** maps come from the size of the wheel by a mean-line model whose constants were fitted to two published Garrett maps (1.3 % mean error
+  there). You can enter a measured map. **Turbines** are nozzles with an efficiency that depends on blade speed. Both sit on a shaft with
+  inertia, so there is lag; past the surge line the flow can reverse.
+* **Roots and screw blowers** move a volume per turn, leak, and press their pulses into the pipe.
+* **Shafts** are rigid; gears and belts fix ratios; clutches slip with friction. Every machine takes from its shaft what it gives to the gas.
+* **Injectors** meter fuel to the passing air; part of it wets the port wall and evaporates later.
+* **Muffler in three dimensions**: the box is divided into cells of 1 to 3 cm in which linear acoustics is solved in all three directions on top of
+  the mean pressure. Right for sound, not for the flow pattern inside.
+* **Sensors, controllers, control unit and driver** act every 2.5 ms.
 
 ## Cylinders
 
-A cylinder is a volume whose size follows the crank mechanism (or the rotor of a Wankel engine).
-The first law, with everything flowing through the valves, gives its pressure and temperature.
+A cylinder is a volume whose size follows the crank mechanism (or the rotor of a Wankel engine). The first law, with everything flowing through the
+valves, gives its pressure and temperature.
 
 | Part | Model |
 | --- | --- |
-| Flame | turbulent entrainment (Blizard and Keck 1974, Tabaczynski) with the laminar flame speed of Metghalchi and Keck, spherical flame cut by piston and walls |
+| Turbulence | jets through the valves make large-scale motion and tumble, which break up into turbulence near top dead centre (two-equation model after Poulos and Heywood 1983) |
+| Flame | turbulent entrainment (Blizard and Keck 1974, Tabaczynski) with that turbulence and the laminar flame speed of Metghalchi and Keck; spherical flame cut by piston and walls; plug position counts |
 | Simpler burn | Wiebe function (also used for rotaries) |
-| Diesel | ignition delay of Assanis et al. 2003, then a Wiebe burn |
-| Heat to the walls | Woschni 1967 |
+| Diesel | ignition delay of Assanis et al. 2003, premixed and mixing-controlled burn after Watson et al. 1980, optional pilot |
+| Knock | Livengood-Wu integral with the delay of Douaud and Eyzat 1978. When it reaches 1, the rest of the fuel burns at once, the pressure rings across the bore, and knock control retards the ignition |
+| Heat to the walls | Woschni 1967; head, piston and liner find their own temperature from what they receive and pass on to the coolant |
 | Friction of the engine | Chen and Flynn 1965 |
-| Knock | Livengood–Wu integral with the delay of Douaud and Eyzat 1978; shown, not fed back |
-| Ignition | tunes itself so that half the fuel has burned 8° after top dead centre, like an engine control unit on a dynamometer |
+| Ignition | tunes itself so that half the fuel has burned 8 degrees after top dead centre, as far as knock allows; or fixed, or from maps |
 | Two-stroke scavenging | between perfect mixing and perfect displacement, with the burned gas kept at its own temperature |
+| Wankel | three chambers per rotor with leaking apex seals |
 
-Fuel that leaves unburned can catch fire in a hot exhaust (one-step kinetics of Westbrook and Dryer):
-that is where overrun pops and limiter bangs come from.
+Fuel that leaves unburned can catch fire in a hot exhaust (one-step kinetics of Westbrook and Dryer): that is where overrun pops and limiter bangs come from.
 
 ## Sound
 
-No recording is used anywhere and no impulse response is convolved. The microphone hears the rate of
-change of the volume flow out of every opening, delayed by distance, with the directivity of an
-opening of finite size and an optional reflection from the road. Turbulence noise is the one part
-that is *added*: random noise whose power follows the scaling laws of jet noise (sixth to eighth
-power of the speed), because resolving turbulence would take a supercomputer.
+No recording is used anywhere and no impulse response is convolved. A microphone hears:
+
+| Source | How it is calculated |
+| --- | --- |
+| Every opening | the rate of change of its volume flow, delayed by distance, with the directivity of an opening of finite size and an optional reflection from the road |
+| The jet from the tailpipe | random noise with the power of the ANOPP/SAE method: hot jets are louder than cold ones below Mach 0.7 |
+| Flow inside | random forces where a jet meets walls (Nelson and Morfey 1981; IEC 60534 for fast jets) and random turbulent stress in pipes. They enter the gas equations, so pipes and mufflers colour them |
+| The engine block | gas force, knock, valve landings and piston slap, passed through the *measured* attenuation of a small petrol engine |
+| Pipe and muffler walls | the pressure inside, minus the loss of a steel shell (IEC 60534-8-3) |
+| Driving past | every moment keeps its own delay and distance, which makes the Doppler shift |
+
+The strengths of the last four are typical values, not values of your engine: expect 3 to 5 dB either way. No level is published for turbo whistle; it is off the
+scale of anything we could check and set by ear.
 
 ## Instruments
 
@@ -101,26 +128,18 @@ of a graphics processor. Walls follow the cells (stair steps).
 
 ## Limits you should know
 
-1. **One-dimensional pipes carry plane waves.** Above 0.59 × speed of sound / diameter real sound also
-   travels across the pipe, and the 1D solver does not know it. That is 4 kHz in a cold 50 mm pipe
-   and 7 kHz in a hot one, but only 1.3 kHz (cold) to 2.2 kHz (hot) in a 150 mm muffler shell. Use the
-   2D solver to look inside a muffler.
-2. **Treble depends on the grid.** The live view runs at whatever your computer manages, often 16 to
-   32 kHz, and starts to dull sounds above roughly an eighth of that rate. *Record* calculates at
-   full detail.
-3. **You hear gas only.** No valve train, no gears, no vibrating metal, no engine mounts, no room.
-   A real car sounds of all of these too.
-4. **Combustion is a calibrated model**, not chemistry in 3D. With default constants torque is
-   typically right within 10 to 15 %; a dynamometer curve would pin down the constants.
-5. **Turbulence noise is statistical**, its strength is an estimate. Scale it with
-   `simulation.flow_noise`.
-6. **No turbochargers.** `intake.boost` is an ideal compressed-air supply: no turbine in the
-   exhaust, no lag, no compressor map.
-7. **2D is slow motion.** A millisecond takes seconds. It is a laboratory, not an instrument to play.
-   Planar 2D is a slice of something infinitely deep; `axisymmetric: true` is truly round. Turbulence
-   that lives in 3D is not reproduced by either.
-8. **Knock, valve float, oil, temperature of the oil, emissions** are not simulated beyond the knock
-   index shown.
+1. **One-dimensional pipes carry plane waves.** Above 0.59 x speed of sound / diameter real sound also travels across the pipe, and the 1D solver does not know
+   it. That is 4 kHz in a cold 50 mm pipe and 7 kHz in a hot one, but only 1.3 to 2.2 kHz in a 150 mm muffler. The *muffler in three dimensions* goes further.
+2. **Treble depends on the grid.** The live view runs at whatever your computer manages, often 14 to 32 kHz, and starts to dull sounds above roughly an eighth of
+   that rate. *Record* calculates at full detail. *Empty* perforated tubes read up to 4 dB too high below 1.3 kHz at live quality; packed ones are within 2 dB.
+3. **Breathing is the weakest point for engines.** Valve and port flow is a table of coefficients. In the blind test one engine filled 9 % too well and another choked far
+   too early. Measured flow-bench data (setting *Measured flow*) help more than anything else.
+4. **Combustion is a calibrated model**, not chemistry in 3D. No fuel spray, no squish shape, no cold start.
+5. **All turbulence is modelled**, not resolved. Its noise is statistical.
+6. **Compressor maps from the wheel size** are a good guess for ordinary automotive wheels. Surge is only roughly right.
+7. **The structure does not move.** Pipes and shells do not vibrate in their own modes; shafts do not twist; bearings and gears are silent.
+8. **2D is slow motion.** A millisecond takes seconds. Planar 2D is a slice of something infinitely deep; `axisymmetric: true` is truly round.
+9. **Emissions** are estimates in the cylinder analysis, for trends only.
 
 ## Sources
 
@@ -131,7 +150,11 @@ of a graphics processor. Walls follow the cells (stair steps).
 * J. B. Heywood, *Internal Combustion Engine Fundamentals* (1988)
 * G. Woschni, SAE 670931 (1967); S. K. Chen, P. F. Flynn, SAE 650733 (1965); A. M. Douaud, P. Eyzat, SAE 780080 (1978)
 * N. C. Blizard, J. C. Keck, SAE 740191 (1974); M. Metghalchi, J. C. Keck, Combust. Flame 48 (1982)
-* D. N. Assanis et al., J. Eng. Gas Turbines Power 125 (2003)
+* D. N. Assanis et al., J. Eng. Gas Turbines Power 125 (2003); N. Watson et al., SAE 800029 (1980); S. Poulos, J. B. Heywood, SAE 830334 (1983)
+* C. Depcik, D. Assanis, *A universal heat transfer correlation for intake and exhaust flows*, SAE 2002-01-0372
+* P. A. Nelson, C. L. Morfey, J. Sound Vib. 79 (1981); D. J. Oldham, A. U. Ukpoho, J. Sound Vib. 140 (1990); IEC 60534-8-3:2010
+* W. E. Zorumski, *Aircraft Noise Prediction Program Theoretical Manual*, NASA TM-83199 (1982); SAE ARP876
+* N. Lalor, E. C. Grover, T. Priede, SAE 800402 (1980); J. Yoon, Y. Yoon, Int. J. Vehicle Design 37 (2005): noise and attenuation of petrol engines
 * R. Auvray et al., *Time-domain simulation of flute-like instruments*, <https://arxiv.org/abs/1402.3143>
 * Junction balances: theory manual of MOOSE's thermal-hydraulics module, <https://mooseframework.inl.gov>
 * Programs looked at for ideas (no code was copied): AngeTheGreat's engine-sim, <https://github.com/ange-yaghi/engine-sim>; OpenWAM, <https://openwam.webs.upv.es>; Openwind, <https://openwind.inria.fr>

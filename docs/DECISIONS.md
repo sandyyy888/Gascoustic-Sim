@@ -3,6 +3,33 @@
 None of these locks you in: each one can be changed later without starting over. Nothing was judged
 critical enough to stop and ask.
 
+## The workbench
+
+| Decision | Reason | What was given up |
+| --- | --- | --- |
+| **Everything is parts, pipes and links** | One description for the drawing, the text file and the physics. A library file defines each part once; the sidebar, the settings panel, the checks, the reference and the tests are all made from it. | The older free form with `nodes:` and `holes:` is gone; the program says so and points to the guide. |
+| **The board is also the live view** | You see what a change does where you make it. Edits rebuild the solver in about a tenth of a second and carry the state of the gas over, so the engine runs on. | |
+| **Nothing is forbidden, everything is explained** | You asked for machines "which normally would not exist". Only things without meaning are refused (a shaft on a gas port), with the reason. Every part is tested alone, between pipes and in random chains. | A strange machine may simply not run. That is an answer, not an error. |
+| **The short form for engines stays** | Ten lines are easier to write and to compare than two hundred. It unfolds into parts. | |
+| **Drawn length is not real length** | Pipes are bent in space; a drawing to scale would be unreadable. | |
+
+## New physics
+
+* **Compressors from wheel size, not from invented maps.** Makers rarely publish maps as data. A mean-line model gives a usable map from the diameters; a measured one can be typed in.
+* **Turbulence as one transported quantity (k).** Enough to drive mixing, flame, heat transfer and flow noise, cheap enough for real time. Resolving eddies would need a
+  supercomputer.
+* **Flow noise goes into the gas equations**, not on top of the sound, so that a muffler treats it like any other sound.
+* **The block's sound uses measured attenuation without a fitted factor.** It then hits the published 75 and 90 dB(A) at 1000 and 3000 rpm within 1.3 dB, and is 6 dB low at 6000
+  because bearings and gears are missing. We left it so.
+* **Knock now has consequences.** Before, it was only shown. Now the end gas explodes and the ignition retreats, as with a knock sensor.
+* **Muffler in three dimensions as linear acoustics on a coarse lattice.** Real-time, and right where plane-wave theory is 15 dB off.
+* **We did not adjust anything after the blind test**, except for one effect that belongs there anyway (hot intake ports, 1.3 % less filling).
+
+## Speed
+
+* **No reference counting in the kernels.** Numba counts references to arrays with atomic operations. Switching that off (the kernels never allocate) made the solver almost twice as fast. With all the
+  new physics it is faster than before.
+
 ## The big ones
 
 | Decision | Reason | What was given up |
@@ -10,7 +37,7 @@ critical enough to stop and ask.
 | **Gas is a continuum, not particles** | One cylinder holds about 10²² molecules. At these densities and sizes (Knudsen number about 10⁻⁶) their average obeys the Navier–Stokes equations to far more digits than any measurement. Even the largest particle simulations ever run are about nine orders of magnitude short of one cylinder. | Nothing you could hear or measure. Particles would matter in a vacuum chamber or in gaps thinner than a micrometre. |
 | **Two solvers** instead of one | Pipes are long and thin, so sound in them is a plane wave: a 1D solver is exact enough and runs in real time. A 2D solver shows what 1D cannot: jets, vortices, shock patterns, the inside of a muffler. | 2D runs in slow motion. A full 3D engine would need a cluster for days per second of sound. |
 | **The processor does the 1D work, the graphics card is optional** | An engine is a few hundred cells advanced 20,000 to 100,000 times per second, one step after the other. Sending each tiny step to a GPU costs more than computing it. 2D fields have 10⁵ to 10⁶ cells per step, which is what GPUs are good at. | No GPU speed-up for the live engine view. |
-| **Sound is computed, never sampled** | You asked for first principles. The microphone hears the flow leaving the openings. Programs like engine-sim shape simplified pulses with *recorded* impulse responses, which sounds full but cannot tell you what a different pipe would do. | Mechanical noise and room sound are missing, so it can sound barer than a game. |
+| **Sound is computed, never sampled** | You asked for first principles. The microphone hears the flow leaving the openings. Programs like engine-sim shape simplified pulses with *recorded* impulse responses, which sounds full but cannot tell you what a different pipe would do. | Room sound is missing, so it can sound barer than a game. |
 | **Python, with the inner loops compiled by Numba** | You asked for Python. Numba turns the kernels into machine code on your computer, about as fast as C++, and you need no compiler. | The first start takes up to a minute to compile. |
 | **The window is a local web page** | Nothing to install, good drawing and audio, works on Windows, macOS and Linux. The server listens on your computer only and refuses requests from other websites. | It opens in Edge or Chrome as an app window, not as a native program. |
 
@@ -42,15 +69,10 @@ critical enough to stop and ask.
   possible on a laptop.
 * **Ignition tunes itself** to the efficient timing at each speed, as a calibrated engine control unit
   would, unless you set an angle.
-* **Knock is shown but not acted on**, so that you see a bad setup instead of a silently corrected one.
 * **Small random differences between cylinders** (1.5 %) and between cycles (3 %). Real engines have
   them and they give the sound its texture. Set `tolerance` and `variation` to 0 for a perfect one.
-* **Turbulence noise is added statistically.** It is the only sound that is not resolved; without it,
-  exhausts at high load sound too clean.
-* **Boost is an ideal supply.** A real turbocharger needs compressor and turbine maps that
-  manufacturers do not publish; a made-up one would only look accurate.
 * **Rotary port timing is estimated.** Mazda published the R26B's dimensions, torque and power, but
-  not the port details. With estimated ports the simulation gives 545 Nm and 497 kW against 608 Nm
+  not the port details. With estimated ports the simulation gives about 530 Nm and 510 kW against 608 Nm
   and 515 kW.
 
 ## Using it
@@ -87,8 +109,13 @@ Worth knowing, because each of these produced plausible-looking results before a
   exhaust port.
 * Density probes in cylinders ignored the volume of the molecules themselves (1.5 % off).
 
+* Every array of the model that compiled code touched was reference-counted, which cost half of the computing time.
+* A closed valve resting on its seat was counted as landing at every step, 30 times too loud.
+* Fuel on the intake walls had not settled after the warm-up, so everything measured right after it ran lean.
+* The crank angle of half-burned fuel was known only to a whole time step, which made the automatic ignition hunt.
+* Four settings that the window offered had no effect. A test now looks for such settings.
+
 ## Left out on purpose
 
-Turbochargers with maps, valve float, oil and coolant circuits, gearbox and vehicle, vibrating pipes
-and panels, detailed chemistry and emissions, 3D. Some could follow (a turbocharger with your own
-maps would be the most useful), others would not run on a laptop.
+A real 3D flow calculation, fuel spray, detailed chemistry and certified emissions, vibration of the metal, bearings and gears, reading of STEP files, nested sub-assemblies. Some would not run on a
+laptop; none can be faked honestly.
