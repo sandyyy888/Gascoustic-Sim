@@ -448,6 +448,7 @@ class Builder:
                 elif t == "crankshaft" and p["inertia"]:
                     J[r] += p["inertia"] * x * x
         run = Spec(self.m.raw.get("run") or {}, "run")
+        cs = next(iter(self.of("crankshaft")), None)
         rpm0, mode = run.positive("rpm", "rpm", 3000.0), run.choice("mode", ("dyno", "free"), "dyno")
         for r in range(self.engines):
             cyl = [c for c in self.net.cylinders if c["i"]["CI_ROT"] == r]
@@ -486,7 +487,7 @@ class Builder:
         if self.engines:
             columns[0]["X_OMEGA"] = rpm0 * math.pi / 30
             free = columns[0]["X_MODE"] == L.MODE_FREE
-            self.net.crank = {**columns[0], **self.engine_inputs, "U_RPM": rpm0, "U_THROTTLE": run.get("throttle", "number", 1.0, 0, 1), "U_LOAD": run.get("load", "torque", 0.0), "U_STARTER": 1.0 if free else 0.0}
+            self.net.crank = {**columns[0], **self.engine_inputs, "U_RPM": rpm0, "U_THROTTLE": run.get("throttle", "number", 1.0, 0, 1), "U_LOAD": run.get("load", "torque", 0.0), "U_STARTER": 1.0 if free and (cs is None or cs["starter"]) else 0.0}
             columns = columns[1:]
         else:
             columns = columns[1:]
@@ -682,7 +683,8 @@ class Builder:
         ecc, R, b = p["eccentricity"], p["radius"], p["width"]
         vh = 3 * math.sqrt(3) * ecc * R * b
         th = np.linspace(0, 1080, NTAB)
-        io, ic = 540 - p["intake_opens"], 810 + p["intake_closes"]
+        early, late = (32.0, 50.0) if p["intake_type"] == "side" else (80.0, 60.0)
+        io, ic = 540 - (early if p["intake_opens"] is None else p["intake_opens"]), 810 + (late if p["intake_closes"] is None else p["intake_closes"])
         eo, ec = 270 - p["exhaust_opens"], 540 + p["exhaust_closes"]
 
         def ramped(o, c, ramp, area):
@@ -1204,7 +1206,7 @@ class Builder:
         a, b, _ = self.neck_nodes(p)
         r, x = self.row(p)
         self.lonely(p, r)
-        row = self.net.machine("compressor", a, b, 0.8 * circle(p["inducer"]), 4.0 * p["wheel"], shaft=r, ratio=x, map=self.net.map(ratio, eta, choke), id=p.id, TF_R=p["wheel"] / 2, TF_NMAX=top, TF_BLADES=float(p["blades"]), TF_MECH=0.97)
+        row = self.net.machine("compressor", a, b, 0.8 * circle(p["inducer"]), 4.0 * p["wheel"], shaft=r, ratio=x, map=self.net.map(ratio, eta, choke), id=p.id, TF_R=p["wheel"] / 2, TF_NMAX=top, TF_BLADES=float(p["blades"]), TF_MECH=0.97, TF_WHINE=5.0e-3 * p["whine"])
         self.radiate(a, b)
         self.where[p.id].update(neck=self.net.machines[row]["neck"], machine=row, ratio=x, rotor=r)
 

@@ -161,7 +161,7 @@ def build_project(data: dict, stem="untitled", strict=True) -> Project:
                     raise ConfigError(f"notes.{k}: there is no control named '{c}' (controls: {', '.join(net.controls)})")
                 notes[str(k)][full] = parse(x, "number", f"notes.{k}.{c}")
         for i, item in enumerate(data.get("score") or []):
-            if not isinstance(item, (list, tuple)) or len(item) != 2 or str(item[0]) not in notes:
+            if not isinstance(item, (list, tuple)) or len(item) != 2 or (item[0] is not None and str(item[0]) not in notes):
                 raise ConfigError(f"score[{i}]: expected [note, seconds] with a note from notes, got {item!r}")
     return Project(name, desc, "engine" if built.engine else "network", data, net, auto, notes, opts, built=built)
 

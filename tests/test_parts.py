@@ -1,12 +1,15 @@
 """Every part from the sidebar must work, alone, in chains and in combinations nobody has built."""
 import copy
 import random
+import re
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from gascoustic.config import build_project, load
 from gascoustic.net import layout as L
+from gascoustic.parts import library
 from gascoustic.parts.library import TYPES
 from gascoustic.session import Session
 
@@ -56,6 +59,23 @@ def test_part_alone_is_never_a_crash(kind):
     raw = {"parts": {}, "pipes": {"p": {"from": [0, 500], "to": [300, 500], "length": "0.3 m", "diameter": "30 mm"}}, "links": []}
     place(raw, kind, "it", 0, 0)
     runs(raw, 0.01)
+
+
+def test_no_setting_without_effect():
+    """Every setting and signal input that the window offers is read by the program."""
+    folder = Path(library.__file__).parent
+    text = "\n".join((folder / f).read_text(encoding="utf-8") for f in ("build.py", "signals.py", "project.py", "model.py"))
+    used = lambda k: re.search(rf"[\"']{k}[\"']", text)  # noqa: E731
+    placed = {f"{a}_{b}" for a in ("in", "in2", "out", "out2") for b in ("y", "z", "depth")}  # read as f"{port}_{axis}"
+    for t in [library.PIPE, *TYPES.values()]:
+        idle = [p.id for p in t.params if not used(p.id) and not (t.id == "box_muffler" and p.id in placed)]
+        idle += [q.id for q in t.ports if q.kind == "signal" and not used(q.id) and not (t.id == "math" and q.id in "abcd")]
+        assert not idle, f"{t.id}: {idle}"
+    assert not library.problems_of_library()
+
+
+def test_reference_is_up_to_date():
+    assert (Path(__file__).parents[1] / "docs" / "PARTS.md").read_text(encoding="utf-8") == library.reference(), "run: python tools/make_docs.py"
 
 
 @pytest.mark.parametrize("seed", range(12))

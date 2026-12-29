@@ -93,7 +93,7 @@ class Session:
             from .audio.body import Body, Shell
 
             body = Body(self.rate, opt["engine_noise"]) if project.kind == "engine" and opt["engine_noise"] > 0 else None
-            shells = {q["id"]: Shell(q["id"], *q["shell"], self.rate, opt["shell_noise"]) for q in self.net.hidden if opt["shell_noise"] > 0}
+            shells = {q["id"]: Shell(q["id"], *q["shell"], self.rate, opt["shell_noise"] * q["amount"]) for q in self.net.hidden if opt["shell_noise"] > 0}
         self.listener = Listener(self.sim.sources, self.mics, self.rate, opt["flow_noise"], opt["seed"], body, shells)
         self.auto = [[t, c, v, over, None] for t, c, v, over in project.automation]
         self.program = project.built.program if project.built else None

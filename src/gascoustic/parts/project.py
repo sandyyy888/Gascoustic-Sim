@@ -251,11 +251,11 @@ def shells(built: Built, most=6):
     if built.engine:
         for id, d in built.model.pipes.items():
             q = next((q for q in net.pipes if q.id == id), None)
-            if q is not None and q.group == "exhaust":
+            if q is not None and q.group == "exhaust" and d["breakout"] > 0:
                 D = float(q.diameter(q.length / 2))
-                found.append((D * q.length, {"pipe": id, "x": q.length / 2, "node": None}, D, d["thickness"], [-1.5 if q.a.valve >= 0 else -0.8, 0.0, 0.0]))
+                found.append((D * q.length * d["breakout"], {"pipe": id, "x": q.length / 2, "node": None}, D, d["thickness"], [-1.5 if q.a.valve >= 0 else -0.8, 0.0, 0.0], d["breakout"]))
     found.sort(key=lambda t: -t[0])
-    net.hidden = [{"id": f"~wall{k}", **where, "kind": "pressure", "label": "", "shell": (D, t), "at": at} for k, (_, where, D, t, at) in enumerate(found[:most])]
+    net.hidden = [{"id": f"~wall{k}", **where, "kind": "pressure", "label": "", "shell": (D, t), "amount": amount[0] if amount else 1.0, "at": at} for k, (_, where, D, t, at, *amount) in enumerate(found[:most])]
 
 
 def microphones(built: Built, sources):

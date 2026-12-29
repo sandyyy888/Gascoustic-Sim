@@ -207,12 +207,82 @@ def cmd_presets(args):
 def cmd_new(args):
     from .config import read_text
 
-    text, _ = read_text(args.preset)
+    if len(args.names) > 2:
+        raise ConfigError("write: gascoustic new [EXAMPLE] FILE")
+    args.file = args.names[-1]
+    args.preset = args.names[0] if len(args.names) == 2 else args.preset
+    spec = {k: getattr(args, k) for k in ("kind", "cylinders", "layout", "bore", "stroke", "fuel", "induction", "exhaust", "redline") if getattr(args, k)}
+    if spec:
+        from .parts.text import to_yaml, wizard
+
+        text = to_yaml(wizard({"name": Path(args.file).stem, **spec}))
+    else:
+        text, _ = read_text(args.preset)
     f = Path(args.file)
     if f.exists() and not args.force:
         raise ConfigError(f"{f} already exists (use --force to overwrite)")
     f.write_text(text, encoding="utf-8")
     _say(f"wrote {f}. Edit it, then: gascoustic gui {f}")
+    return 0
+
+
+def cmd_parts(args):
+    """The sidebar as text: all parts, or everything about one."""
+    from .parts.library import CATEGORIES, TYPES, describe
+
+    if args.part:
+        import difflib
+
+        if args.part not in TYPES:
+            near = difflib.get_close_matches(args.part, TYPES, 1)
+            raise ConfigError(f"there is no part '{args.part}'" + (f". Did you mean '{near[0]}'?" if near else ""))
+        _say(describe(TYPES[args.part]))
+        return 0
+    for id, title in CATEGORIES:
+        _say(f"\n{title}")
+        for t in TYPES.values():
+            if t.category == id:
+                _say(f"  {t.id:17s} {t.title:32s} {t.summary.split('. ')[0].rstrip('.')}")
+    _say("\nAll settings of one part: gascoustic parts cylinder")
+    return 0
+
+
+def cmd_check(args):
+    """Look for mistakes without simulating."""
+    from .config import build_project, read_text
+
+    text, stem = read_text(args.config)
+    import yaml
+
+    from .config import _Loader
+
+    raw = yaml.load(text, Loader=_Loader)
+    p = build_project(raw, stem, strict=False)
+    issues = p.built.model.issues if p.built else []
+    for i in issues:
+        _say(f"  {i.level:8s}{i.id + ': ' if i.id else ''}{i.text}")
+    bad = sum(i.level == "error" for i in issues)
+    _say(f"{p.name}: " + (f"{bad} error{'s' if bad > 1 else ''}" if bad else "no errors"))
+    return 1 if bad else 0
+
+
+def cmd_unfold(args):
+    """Write a short engine description as parts, pipes and links."""
+    from .config import load
+    from .parts.text import to_yaml
+
+    p = load(args.config)
+    if p.built is None:
+        raise ConfigError("this is a 2D field; there is nothing to unfold")
+    text = to_yaml(p.raw)
+    if args.out:
+        f = Path(args.out)
+        if f.exists() and not args.force:
+            raise ConfigError(f"{f} already exists (use --force to overwrite)")
+        f.write_text(text, encoding="utf-8")
+        _say(f"wrote {f}")
+    else:
+        _say(text)
     return 0
 
 
@@ -314,11 +384,28 @@ def build_parser():
     q.add_argument("-l", "--long", action="store_true")
     q.set_defaults(fn=cmd_presets)
 
-    n = sub.add_parser("new", help="copy a preset to a file you can edit")
-    n.add_argument("preset")
-    n.add_argument("file")
+    n = sub.add_parser("new", help="write a file to start from: a complete engine from a few numbers, or a copy of an example")
+    n.add_argument("names", nargs="+", metavar="[EXAMPLE] FILE", help="the file to write; with an example's name in front, a copy of it")
+    n.add_argument("--from", dest="preset", default="i4_2.0", metavar="EXAMPLE", help="copy this example")
+    for k, h in (("kind", "four-stroke, two-stroke or rotary"), ("cylinders", "number of cylinders"), ("layout", "inline, v or flat"), ("bore", 'for example "86 mm"'), ("stroke", 'for example "86 mm"'), ("fuel", "gasoline, diesel, ethanol..."),
+                 ("induction", "natural, turbo or blower"), ("exhaust", "street, sport or open"), ("redline", 'for example "7000 rpm"')):
+        n.add_argument(f"--{k}", help=h)
     n.add_argument("--force", action="store_true")
     n.set_defaults(fn=cmd_new)
+
+    q = sub.add_parser("parts", help="list all parts, or every setting of one")
+    q.add_argument("part", nargs="?")
+    q.set_defaults(fn=cmd_parts)
+
+    q = sub.add_parser("check", help="look for mistakes in a file without simulating")
+    q.add_argument("config")
+    q.set_defaults(fn=cmd_check)
+
+    q = sub.add_parser("unfold", help="write a short engine description as parts, pipes and links")
+    q.add_argument("config")
+    q.add_argument("-o", "--out")
+    q.add_argument("--force", action="store_true")
+    q.set_defaults(fn=cmd_unfold)
 
     i = sub.add_parser("info", help="show the pipes, nodes, controls and probes of a config")
     i.add_argument("config")

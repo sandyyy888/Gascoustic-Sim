@@ -50,7 +50,7 @@ export class Controls { // the sliders and switches of the right dock
   showNotes(p) {
     const box = this.notes; box.replaceChildren(); box.hidden = !p.notes?.length; clearTimeout(this.tune); if (box.hidden) return; const keys = el('div', { className: 'keys' }), btn = {}, play = (n) => { for (const b of Object.values(btn)) b.classList.remove('on'); btn[n]?.classList.add('on'); this.send('note', { name: n }); }, stop = () => { for (const b of Object.values(btn)) b.classList.remove('on'); this.send('note', { name: null }); };
     p.notes.forEach((n) => { const b = el('button', { type: 'button', textContent: n }); b.onclick = () => { clearTimeout(this.tune); b.classList.contains('on') ? stop() : play(n); }; btn[n] = b; keys.append(b); }); const row = el('div', { className: 'row' });
-    if (p.score?.length) { const t = el('button', { type: 'button', textContent: 'Play the tune' }); t.onclick = () => { let i = 0; const next = () => { if (i >= p.score.length) { stop(); return; } const [n, d] = p.score[i++]; play(String(n)); this.tune = setTimeout(next, d * 1000); }; clearTimeout(this.tune); next(); }; row.append(t); }
+    if (p.score?.length) { const t = el('button', { type: 'button', textContent: 'Play the tune' }); t.onclick = () => { let i = 0; const next = () => { if (i >= p.score.length) { stop(); return; } const [n, d] = p.score[i++]; n == null ? stop() : play(String(n)); this.tune = setTimeout(next, d * 1000); }; clearTimeout(this.tune); next(); }; row.append(t); }
     const s = el('button', { type: 'button', textContent: 'Stop blowing' }); s.onclick = () => { clearTimeout(this.tune); stop(); }; row.append(s); box.append(el('h3', { textContent: 'Notes' }), keys, row);
   }
 }

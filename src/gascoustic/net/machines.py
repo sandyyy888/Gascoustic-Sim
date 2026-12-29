@@ -49,7 +49,7 @@ def map_at(maps, q, n, mc):
 
 
 @nb.njit(**FAST)
-def compressor(m, k, t):
+def compressor(m, k, t, dt):
     """Pressure step and slope of a compressor at its present flow; also its torque."""
     nf, kf, tf, x = m.nodes_f, m.necks_f, m.turbo_f, m.crank
     a = m.necks_i[k, K_A]
@@ -69,6 +69,9 @@ def compressor(m, k, t):
         x[r, X_TEXT] -= tq * tf[t, TF_RATIO]
     tf[t, TF_PR], tf[t, TF_EFF], tf[t, TF_MC], tf[t, TF_SPEED], tf[t, TF_TORQUE] = pr, eta, md * fl, om, -tq
     tf[t, TF_SURGE] = load
+    if tf[t, TF_WHINE] > 0.0:
+        ph = tf[t, TF_PHASE] + om * dt / (2.0 * pi)
+        tf[t, TF_PHASE] = ph - np.floor(ph)
     return (pr - 1.0) * pa, sl * pa * fl
 
 

@@ -209,8 +209,8 @@ part("rotor", "Wankel rotor", "engine", "One rotor in its housing: three chamber
       Port("wall", "mount", (0, -55), (0, -1), "Spark plugs, injector", many=True, strip=(-40, -50, 40, -50))],
      [mm("eccentricity", "Eccentricity", 0.015, 1e-3, 0.2, group="Geometry"), mm("radius", "Rotor radius", 0.105, 1e-2, 1, "Centre to corner", group="Geometry"), mm("width", "Rotor width", 0.080, 5e-3, 1, group="Geometry"),
       num("compression_ratio", "Compression ratio", 9.7, 2, 30, group="Geometry"), deg("fires_at", "Fires at", 0.0, -1080, 1080, "Shaft angle at which its first chamber fires", group="Geometry"),
-      pick("intake_type", "Intake port", "side", [("side", "Side port (street)"), ("peripheral", "Peripheral port (racing)")], "Only presets the angles below", group="Ports"),
-      deg("intake_opens", "Intake opens before TDC", 32.0, -90, 180, group="Ports"), deg("intake_closes", "Intake closes after BDC", 50.0, -90, 180, group="Ports"),
+      pick("intake_type", "Intake port", "side", [("side", "Side port (street)"), ("peripheral", "Peripheral port (racing)")], "Decides the opening angles below, if they are left empty", group="Ports"),
+      deg("intake_opens", "Intake opens before TDC", None, -90, 180, "Empty: 32 for a side port, 80 for a peripheral port", group="Ports"), deg("intake_closes", "Intake closes after BDC", None, -90, 180, "Empty: 50 for a side port, 60 for a peripheral port", group="Ports"),
       P("intake_area", "Intake port area", "area", 11e-4, "cm2", 1e-6, 0.1, group="Ports"), num("intake_cd", "Intake flow coefficient", 0.72, 0.1, 1.2, group="Ports", **ADV), deg("intake_ramp", "Opening ramp", 70.0, 5, 200, group="Ports", **ADV),
       deg("exhaust_opens", "Exhaust opens before BDC", 75.0, -90, 180, group="Ports"), deg("exhaust_closes", "Exhaust closes after TDC", 48.0, -90, 180, group="Ports"),
       P("exhaust_area", "Exhaust port area", "area", 9e-4, "cm2", 1e-6, 0.1, group="Ports"), num("exhaust_cd", "Exhaust flow coefficient", 0.70, 0.1, 1.2, group="Ports", **ADV), deg("exhaust_ramp", "Exhaust ramp", 45.0, 5, 200, group="Ports", **ADV),
@@ -268,7 +268,7 @@ part("valve", "Poppet valve", "valves", "The valve of nearly every four-stroke. 
       flag("dynamics", "Spring dynamics", True, "Calculates bounce and float instead of following the cam exactly", group="Valve train"), P("mass", "Moving mass per valve", "mass", None, "g", 1e-4, 10, help="Valve, retainer, a third of the spring, follower; empty: estimated from the size", group="Valve train", **ADV),
       P("spring_seat", "Spring force, closed", "force", None, "N", 0, 1e5, help="Empty: enough for 10 % above the red line", group="Valve train"), P("spring_rate", "Spring rate", "stiffness", None, "N/mm", 0, 1e8, help="Empty: chosen with the seat force", group="Valve train"),
       mm("lash", "Clearance", 0.0, 0, 0.005, "Gap in the valve train; 0 for hydraulic followers. It ticks", group="Valve train"), P("stiffness", "Valve train stiffness", "stiffness", 2.5e7, "N/mm", 1e4, 1e10, help="Bucket 25 to 40 kN/mm, pushrod 5 to 10 kN/mm", group="Valve train", **ADV),
-      num("cd", "Flow coefficient", None, 0.05, 1.2, "On the curtain area at small lift; empty: typical curve over lift", group="Flow"), num("cd_reverse", "Reverse flow factor", 0.95, 0.1, 1.5, group="Flow", **ADV),
+      num("cd", "Flow coefficient", None, 0.05, 1.2, "On the curtain area at small lift; empty: typical curve over lift", group="Flow"),
       table("flow_curve", "Flow bench data", [("lift", "Lift", "length", "mm"), ("cd", "Flow coefficient", "number", "")], "Flow coefficient on the curtain area (pi x diameter x lift) per lift", group="Flow"),
       mm("port_length", "Length of the port in the head", 0.07, 0, 1, "The channel between valve and flange, cooled by the head; 0: none", group="Port in the head"),
       mm("port_diameter", "Port diameter", None, 1e-3, 0.5, "Empty: matches the valves", group="Port in the head"),
@@ -330,7 +330,7 @@ part("quarter_wave", "Quarter-wave tube", "exhaust", "A dead-end branch that can
 # --- boost and cooling ------------------------------------------------------------------------------------------------------------
 part("compressor", "Compressor wheel", "boost", "The cold side of a turbocharger, or a centrifugal supercharger when a crankshaft drives it. Surges when it delivers more pressure than flow.", (80, 80), [gas("in", (-40, 0), (-1, 0), "Air in"), gas("out", (0, -40), (0, -1), "Compressed air out"), shaft("shaft", (40, 0), (1, 0), "Shaft")],
      [mm("wheel", "Wheel outer diameter", 0.060, 5e-3, 2, "Exducer"), mm("inducer", "Inlet diameter", 0.0435, 3e-3, 2, "Inducer"), pct("efficiency", "Best efficiency", 0.76, 0.2, 0.9), deg("backsweep", "Blade backsweep", 35.0, 0, 60, **ADV), count("blades", "Full blades", 6, 2, 30, "Sets the pitch of its whine", **ADV), P("inertia", "Moment of inertia", "inertia", None, "kgm2", 1e-9, 10, help="Empty: estimated from the wheel size", **ADV),
-      table("map", "Measured map", [("speed", "Corrected speed", "rpm", "rpm"), ("flow", "Corrected flow", "flow", "kg/s"), ("ratio", "Pressure ratio", "number", ""), ("eff", "Efficiency", "number", "%")], "Replaces the calculated map. Any number of points per speed line", group="Map"), num("whine", "Whine", 1.0, 0, 20, "Loudness of the wheel's own tone; 0 switches it off", group="Sound", **ADV)], keywords="turbo turbocharger centrifugal supercharger", signals=SHAFT_SIGNALS + FLOW_SIGNALS + [q("efficiency", "Efficiency", "number", "%"), q("surge", "Distance to surge", "number", "%")])
+      table("map", "Measured map", [("speed", "Corrected speed", "rpm", "rpm"), ("flow", "Corrected flow", "flow", "kg/s"), ("ratio", "Pressure ratio", "number", ""), ("eff", "Efficiency", "number", "%")], "Replaces the calculated map. Any number of points per speed line", group="Map"), num("whine", "Whine", 1.0, 0, 20, "Loudness of the wheel's own tone, 45 dB at 1 m and full speed for 1. No published levels exist: a guess, tune it by ear", group="Sound", **ADV)], keywords="turbo turbocharger centrifugal supercharger", signals=SHAFT_SIGNALS + FLOW_SIGNALS + [q("efficiency", "Efficiency", "number", "%"), q("surge", "Distance to surge", "number", "%")])
 part("turbine", "Turbine wheel", "boost", "The hot side of a turbocharger: takes energy from the exhaust and drives whatever sits on its shaft.", (80, 80), [gas("in", (0, -40), (0, -1), "Exhaust in"), gas("out", (40, 0), (1, 0), "Exhaust out"), shaft("shaft", (-40, 0), (-1, 0), "Shaft"), sig_in("vanes", (0, 40), (0, 1), "Vane position")],
      [mm("wheel", "Wheel diameter", 0.054, 5e-3, 2, "Inducer"), P("throat", "Flow area of the housing", "area", 5.0e-4, "cm2", 1e-6, 1, help="Smaller: earlier boost, more back pressure (small A/R)"), pct("efficiency", "Best efficiency", 0.70, 0.2, 0.9), flag("variable", "Variable vanes", False, "The vane signal scales the flow area between 30 and 100 %"), pct("vane_open", "Vanes open", 1.0, 0, 1, live=True, **RUN),
       count("blades", "Blades", 11, 3, 40, **ADV), P("inertia", "Moment of inertia", "inertia", None, "kgm2", 1e-9, 10, **ADV), table("map", "Measured map", [("ratio", "Pressure ratio", "number", ""), ("flow", "Corrected flow", "flow", "kg/s"), ("eff", "Efficiency", "number", "%")], "Flow and efficiency over the pressure ratio", group="Map")], keywords="turbo turbocharger vgt vnt hot side", signals=SHAFT_SIGNALS + FLOW_SIGNALS + [q("efficiency", "Efficiency", "number", "%")])
@@ -414,3 +414,69 @@ def export() -> dict:
     return {"categories": [{"id": i, "title": t, "types": [k for k, v in TYPES.items() if v.category == i]} for i, t in CATEGORIES],
             "types": {k: clean(v) for k, v in TYPES.items()}, "pipe": clean(PIPE), "assemblies": ASSEMBLIES,
             "units": {d: {u: list(f) if isinstance(f, tuple) else f for u, f in t.items()} for d, t in UNITS.items()}}
+
+
+BASE = {"length": "m", "area": "m2", "volume": "m3", "pressure": "Pa", "temperature": "K", "speed": "m/s", "angle": "deg", "time": "s", "frequency": "Hz", "rpm": "rpm", "torque": "Nm", "inertia": "kgm2", "mass": "kg", "power": "W"}
+
+
+# --- the library as text -------------------------------------------------------------------------------
+def shown(p: Param) -> str:
+    """The default of a setting as people write it."""
+    from ..units import parse
+
+    v = p.default
+    if v is None or v == "":
+        return "automatic" if p.dim not in ("text", "table") else "empty"
+    if isinstance(v, bool):
+        return "on" if v else "off"
+    if p.dim in ("choice", "text", "signal", "count", "table", "switch") or isinstance(v, str):
+        return str(v)
+    if p.unit in ("", None):
+        return f"{v:g}" if p.dim == "number" else f"{v:g} {BASE.get(p.dim, '')}".strip()
+    one = parse(f"1 {p.unit}", p.dim) if p.unit not in ("degC",) else None
+    return f"{v - 273.15:.4g} °C" if one is None else f"{v / one:.4g} {p.unit}"
+
+
+def describe(t: PartType) -> str:
+    """Everything about a part, for the terminal."""
+    out = [f"{t.title}  (type: {t.id})", t.summary, ""]
+    if t.ports:
+        out.append("Connections")
+        out += [f"  {q.id:12s} {q.kind:7s} {q.label}" for q in t.ports]
+        out.append("")
+    group = None
+    for p in t.params:
+        if p.group != group:
+            group = p.group
+            out.append(group if group != "Main" else "Settings")
+        note = ("; ".join(f"{c[0]}: {c[1]}" for c in p.choices) if p.choices else "") or ("columns " + ", ".join(c[0] for c in p.columns) if p.columns else "")
+        out.append(f"  {p.id:20s} {shown(p):>14s}   {p.label}" + (f". {p.help.rstrip('.')}" if p.help else "") + (f" [{note}]" if note else ""))
+    if t.signals:
+        out += ["", "Can be measured: " + ", ".join(q[0] for q in t.signals)]
+    return "\n".join(out)
+
+
+def reference() -> str:
+    """docs/PARTS.md."""
+    out = ["# All parts and their settings", "", "Written by `python tools/make_docs.py` from the library itself, so it always matches the program.",
+           "You see the same texts in the window when you select a part. The same list in the terminal: `gascoustic parts`, `gascoustic parts cylinder`.", "",
+           "A setting left out takes the value in the column *Default*. \"automatic\" means the program works it out from the rest of the model. Settings marked ● act at once while the simulation runs; the others rebuild the model, which takes about a tenth of a second.", ""]
+    for id, title in CATEGORIES:
+        out.append(f"- [{title}](#{title.lower().replace(' ', '-')}): " + ", ".join(t.title for t in TYPES.values() if t.category == id))
+    for id, title in [("pipe", "Pipe"), *CATEGORIES]:
+        if id != "pipe":
+            out += ["", f"## {title}"]
+        for t in [PIPE] if id == "pipe" else [t for t in TYPES.values() if t.category == id]:
+            out += ["", f"### {t.title} (`{t.id}`)", "", t.summary, ""]
+            if t.ports:
+                out += ["Connections: " + ", ".join(f"`{q.id}` ({q.label or q.kind})" for q in t.ports) + ".", ""]
+            if t.params:
+                out += ["| Setting | Meaning | Default |", "| --- | --- | --- |"]
+                for p in t.params:
+                    note = "; ".join(f"`{c[0]}` {c[1]}" for c in p.choices) if p.choices else "table with " + ", ".join(f"{c[1]}" for c in p.columns) if p.columns else ""
+                    text = p.label + (" ●" if p.live else "") + (f". {p.help.rstrip('.')}" if p.help else "") + (f". {note}" if note else "")
+                    out.append(f"| `{p.id}` | {text.replace('|', '/')} | {shown(p)} |")
+                out.append("")
+            if t.signals:
+                out += ["Can be measured: " + ", ".join(f"{q[1].lower()} (`{q[0]}`)" for q in t.signals) + "."]
+    return "\n".join(out).replace("\n\n\n", "\n\n") + "\n"

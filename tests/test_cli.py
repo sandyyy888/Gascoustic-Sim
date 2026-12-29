@@ -45,3 +45,16 @@ def test_new_does_not_overwrite(tmp_path, capsys):
 def test_mistakes_are_explained(args, capsys):
     assert main(args) == 2
     assert capsys.readouterr().err.startswith("error: ")
+
+
+def test_wizard_check_unfold_and_parts(tmp_path, capsys):
+    f = tmp_path / "v6.yaml"
+    assert main(["new", str(f), "--cylinders", "6", "--layout", "v", "--induction", "turbo"]) == 0
+    assert main(["check", str(f)]) == 0
+    assert main(["unfold", "single_450", "-o", str(tmp_path / "s.yaml")]) == 0 and main(["check", str(tmp_path / "s.yaml")]) == 0
+    f.write_text(f.read_text().replace("type: cylinder", "type: cilinder", 1))
+    assert main(["check", str(f)]) == 1
+    assert main(["parts"]) == 0 and main(["parts", "turbine"]) == 0
+    out = capsys.readouterr().out
+    assert "cilinder" in out and "Turbine wheel" in out
+    assert main(["parts", "turbin"]) == 2 and "turbine" in capsys.readouterr().err

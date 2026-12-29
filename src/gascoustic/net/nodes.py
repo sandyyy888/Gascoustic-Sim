@@ -239,7 +239,7 @@ def neck_begin(m, k, dt):
     md = kf[k, KF_MDOT]
     push, slope = 0.0, 0.0
     if kind == NK_COMPRESSOR:
-        push, slope = compressor(m, k, ki[k, K_MACH])
+        push, slope = compressor(m, k, ki[k, K_MACH], dt)
     src = kf[k, KF_DP] + kf[k, KF_NOISE] - H + push
     dp = pa - pb + src
     fwd = (md > 0.0) if abs(md) > 1e-12 else (dp > 0.0)

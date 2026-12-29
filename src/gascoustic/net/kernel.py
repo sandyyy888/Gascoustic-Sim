@@ -1,5 +1,5 @@
 """Compiled kernels, part 4: one complete time step, and the frame loop called from Python."""
-from math import ceil, pi, sin
+from math import ceil, pi, sin, sqrt
 
 import numba as nb
 import numpy as np
@@ -231,7 +231,8 @@ def excitation(m, f, fdt, out):
     for t in range(m.turbo_f.shape[0]):
         tf = m.turbo_f
         if tf[t, TF_WHINE] > 0.0:
-            tone += tf[t, TF_WHINE] * sin(2.0 * pi * tf[t, TF_PHASE] * tf[t, TF_BLADES])
+            n = tf[t, TF_SPEED] / max(tf[t, TF_NMAX], 1.0)  # sound power about as speed to the fifth
+            tone += tf[t, TF_WHINE] * n * n * sqrt(n) * sin(2.0 * pi * tf[t, TF_PHASE] * tf[t, TF_BLADES])
     out[M_TONE, f] = tone
 
 
