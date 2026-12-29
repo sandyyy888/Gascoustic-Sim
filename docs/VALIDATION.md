@@ -9,8 +9,8 @@ In short:
 * **Against exact solutions** (shocks, sound in pipes, mufflers, choked flow) errors are mostly below
   0.3 %. The largest is 5 % too much damping of a 4 kHz tone on a 4 mm grid; it shrinks with the cell
   size. Mass and energy are conserved to the last digit.
-* **Against real engines** expect 5 to 15 %. That is the uncertainty of the combustion and friction
-  models and of dimensions nobody published, not of the gas dynamics.
+* **Against real engines**, blind and without any adjustment: one engine 13 to 16 % too strong with the right shape of the curve; another within 10 % up to 3000 rpm and far off
+  above. See [the blind test](#the-blind-test-with-two-real-engines).
 * **Extreme states** stay stable, but are less exact: with a pressure ratio of 100,000 at 5000 K the
   shock arrives 4 % early.
 
@@ -221,9 +221,60 @@ These take longer or were only needed once.
 * **Mufflers**: the table above tests the textbook expansion chamber. Absorptive mufflers use
   a flow resistance you have to know; the default (9000 Pa s/m²) is typical for packed glass fibre.
 
+## The blind test with two real engines
+
+The checks above say little about engines, because whoever knows the answer can choose the open numbers so that it fits. So the solver was frozen (commit 7f1bb54), and the
+two models were built by an assistant that got a sheet with dimensions, valve lifts, ignition and back pressure, but **not** the measured torque. All assumptions were written down
+before the first result. The comparison was made once. Data: P. N. T. Williams, *Modeling of internal combustion engine thermodynamics, valve dynamics and valve
+flow*, MScEng thesis, University of Stellenbosch 2002, <https://scholar.sun.ac.za/handle/10019.1/52939>, and the author's files at <https://github.com/pangtuwi/ESA.NET>.
+Models, assumptions and all 86 results are in `validation/blind`.
+
+One slip belongs in the record: the person who developed the solver saw the measured torque by mistake before the test. That is why somebody else built the models; the solver was not
+changed in between.
+
+**Volkswagen 1.6 litre, 5 valves per cylinder, full load** (torque in Nm)
+
+| Speed, rpm | Baseline: measured | simulated | Runner 35.5 mm: measured | simulated | Runner 41 mm: measured | simulated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1500 | 106 | 136 | 111 | 136 | 108 | 133 |
+| 2000 | 116 | 137 | 128 | 135 | 129 | 136 |
+| 2500 | 117 | 129 | 122 | 137 | 120 | 126 |
+| 3000 | 126 | 156 | 133 | 162 | 134 | 150 |
+| 3500 | 141 | 163 | 145 | 166 | 139 | 157 |
+| 4000 | 152 | 174 | 150 | 159 | 144 | 170 |
+| 4500 | 136 | 152 | 143 | 155 | 151 | 146 |
+| 5000 | 129 | 145 | 131 | 152 | 140 | 147 |
+| 5500 | 129 | 155 | 127 | 156 | 123 | 160 |
+| 6000 | 114 | 135 | 113 | 129 | 124 | 155 |
+| 6500 |  |  | 90 | 98 | 122 | 121 |
+
+| | Mean error | Scatter around it | Worst point |
+| --- | ---: | ---: | ---: |
+| Baseline | +16.2 % | 4.5 % | +28 % (1500 rpm) |
+| Runner 35.5 mm | +13.6 % | 5.7 % | +22 % (5500 rpm) |
+| Runner 41 mm | +12.7 % | 10.0 % | +32 % (5750 rpm) |
+
+Where does it come from? In the test with 35.5 mm runners the fuel flow was measured too, so filling and burning can be separated. The simulated engine takes in **9 % more air** than the real one on average
+(from +1 to +18 %). The work it makes from each gram of air is right within 3 % at most speeds, up to 5 % off. The throttle, plenum and air filter of the test bench are not published; they were taken as ordinary ones.
+
+**Nissan 2.4 litre, 2 valves per cylinder, three intake lengths** (torque in Nm)
+
+| Speed, rpm | 290 mm: measured | simulated | 390 mm: measured | simulated | 490 mm: measured | simulated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2000 | 189 | 205 | 193 | 209 | 197 | 210 |
+| 3000 | 189 | 176 | 193 | 182 | 201 | 184 |
+| 4000 | 168 | 127 | 170 | 124 | 171 | 114 |
+| 5000 | 138 | 58 | 134 | 48 | 128 | 42 |
+
+Good at 2000 and 3000 rpm (+9 to -8 %), **useless at 5000 rpm** (-58 to -67 %). With the published single 38 mm valve and 9.5 mm lift the simulated engine cannot breathe at high speed. The author's own files name
+another valve size (42 mm) elsewhere, and his cam curve is borrowed from the Volkswagen, so the data may be wrong; the model may be too. We do not know. The trend with intake length is right at 2000, 3000 and 5000 rpm
+(longer: more torque at 2000 and 3000, less at 5000); at 4000 rpm the measurement hardly changes and the simulation falls.
+
+After the test one effect was added that the model lacked and that is known from the literature: intake ports in the hot head warm the charge twice as fast as a pipe. It lowers the torque by 1.3 %. Nothing was tuned.
+
 ## What has not been compared
 
-No dynamometer sheet or sound recording of a real car was available. The best next step for a real
+No sound recording of a real car was available, and nothing was compared with an engine on our own test bench. The best next step for a real
 engine: enter its true dimensions, compare torque with a measured curve, then adjust `turbulence`,
 `efficiency`, valve `cd` and `friction` until they meet. A recording made 0.5 m from the tailpipe
 would show how much of the real sound comes from the gas and how much from the machine around it.
