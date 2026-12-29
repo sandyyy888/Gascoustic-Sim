@@ -122,7 +122,7 @@ resonances of the pipes stay upright.
 
 | Tool | Check | Result |
 | --- | --- | --- |
-| Optimiser | four mathematical functions with known optima, 8 starts each | error below 0.000002 |
+| Optimiser | five mathematical functions with known optima, 8 starts each | error below 0.000002 |
 | Optimiser | single 450 cc, two pipe and valve settings, against a grid of 63 designs | 44.73 against 44.66 Nm |
 | Calibration | valve flow and combustion efficiency from noisy synthetic data with one wrong reading and a pressure trace | 0.698 (true 0.700), 0.921 (0.920); wrong reading found |
 | Calibration | friction in the same case | 0.51 bar (true 0.55), so weakly determined |
