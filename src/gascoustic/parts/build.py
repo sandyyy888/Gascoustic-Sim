@@ -794,7 +794,7 @@ class Builder:
         v = self.valve(p, "cam", self.spread(), **kw)
         self.cell(p, "shift", "valves_f", v, L.VF_PHASE)
         d = p["port_diameter"] or p["diameter"] * math.sqrt(p["count"]) * 0.92
-        self.gates[(p.id, "port")] = Gate(p, seat, v, loss=0.0, port=(p["port_length"], d, p["port_wall"] or (480.0 if hot else 340.0)), hot=hot)
+        self.gates[(p.id, "port")] = Gate(p, seat, v, loss=0.0, port=(p["port_length"], d, p["port_wall"] or (480.0 if hot else 363.0)), hot=hot)
         self.where[p.id].update(valve=v, lift=float(top), area=float(area[int(NTAB / 1.6)]) if top else 0.0, opens=opens, closes=closes)
         if k < 0 and role != "free":
             self.m.info("is not docked on a cylinder; its cam follows the first crankshaft", p.id)
@@ -1006,6 +1006,12 @@ class Builder:
                     kw["init"] = {**kw.get("init", {}), "Y1": y1, "Y2": y2}
                 except ValueError as e:
                     self.m.error(str(e), id, "start_gas")
+            for q, first in ((p.a if n == 0 else None, True), (p.b if n == len(marks) - 2 else None, False)):
+                gate = self.sole_gate(q) if q is not None and q.kind == "port" else None
+                if gate and gate.part.type.id == "valve" and gate.part["role"] == "intake" and self.burns and p["wall"] == "auto":
+                    # the last 80 mm are cast into the hot head, and the bent port exchanges about twice the heat of a pipe (Depcik & Assanis 2002)
+                    hot = min(gate.part["port_length"] or 0.08, 0.6 * length)
+                    kw["head"] = (0.0, hot, gate.port[2], 2.0) if first else (length - hot, length, gate.port[2], 2.0)
             if kw.get("group") == "exhaust" and len(prof) > 3 and self.of("piston_port"):
                 kw["dx_max"] = total / 54  # the steep waves of an expansion chamber need at least this
             net.pipe(name, a, b, length=length, profile=piece, bend_loss=bends * (x1 - x0) / total, **common, **kw)

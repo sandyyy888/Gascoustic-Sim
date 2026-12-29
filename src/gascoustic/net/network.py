@@ -72,6 +72,7 @@ class Pipe:
     acoustic_loss: float = 1.0
     design_temperature: float | None = None
     dx: float | None = None
+    head: tuple | None = None  # (x0, x1, wall temperature, heat factor): the stretch inside the cylinder head
     dx_max: float | None = None  # never coarser than this, whatever the sample rate
     init: dict = field(default_factory=dict)
     reactive: bool = False  # leftover fuel may burn in it if it is hot enough
@@ -374,6 +375,11 @@ class Network:
             adiabatic = p.wall_temperature is None and p.wall_auto is None
             G[L.G_HM, sl] = 0.0 if adiabatic else p.heat
             G[L.G_TW, sl] = p.wall_temperature if p.wall_temperature is not None else vals["T"]
+            if p.head and not adiabatic:
+                x0, x1, Tw, factor = p.head
+                share = np.clip((np.minimum(xc + p.h / 2, x1) - np.maximum(xc - p.h / 2, x0)) / p.h, 0.0, 1.0)
+                G[L.G_TW, sl] += share * (Tw - G[L.G_TW, sl])
+                G[L.G_HM, sl] *= 1.0 + share * (factor - 1.0)
             if adiabatic:
                 G[L.G_KR, sl] = 0.0
             for a, b in ((p.start - L.NG, p.start), (p.start + p.n, p.start + p.n + L.NG)):

@@ -1,0 +1,108 @@
+name: Turbo four 2.0 L
+description: >
+  A turbocharger with wastegate and intercooler. Rev it and watch the boost arrive late: the wheels
+  first have to spin up. Drag the compressor's wheel size or the wastegate's opening pressure and
+  hear the difference.
+ambient: {temperature: 298.15 K}
+fuel: gasoline
+octane: 95.0
+parts:
+  intake_cam: {type: camshaft, at: [500, -180], label: Intake cam}
+  exhaust_cam: {type: camshaft, at: [920, -180], label: Exhaust cam}
+  cyl1: {type: cylinder, at: [700, 0], bore: 86 mm, stroke: 86 mm, rod: 141.9 mm, compression_ratio: 9.3}
+  iv1: {type: valve, at: [676, -82], diameter: 32.25 mm, lift: 9.46 mm, closes: 48 deg, cd: 0.75, port_length: 0 mm}
+  ev1: {type: valve, at: [724, -82], role: exhaust, diameter: 27.73 mm, lift: 9.03 mm, opens: 50 deg, closes: 12 deg, cd: 0.72, port_diameter: 36.08 mm, flip: true}
+  plug1: {type: spark_plug, at: [700, -80]}
+  inj1: {type: injector, at: [540, -120]}
+  cyl2: {type: cylinder, at: [700, 250], bore: 86 mm, stroke: 86 mm, rod: 141.9 mm, compression_ratio: 9.3, fires_at: 540 deg}
+  iv2: {type: valve, at: [676, 168], diameter: 32.25 mm, lift: 9.46 mm, closes: 48 deg, cd: 0.75, port_length: 0 mm}
+  ev2: {type: valve, at: [724, 168], role: exhaust, diameter: 27.73 mm, lift: 9.03 mm, opens: 50 deg, closes: 12 deg, cd: 0.72, port_diameter: 36.08 mm, flip: true}
+  plug2: {type: spark_plug, at: [700, 170]}
+  inj2: {type: injector, at: [540, 130]}
+  cyl3: {type: cylinder, at: [700, 500], bore: 86 mm, stroke: 86 mm, rod: 141.9 mm, compression_ratio: 9.3, fires_at: 180 deg}
+  iv3: {type: valve, at: [676, 418], diameter: 32.25 mm, lift: 9.46 mm, closes: 48 deg, cd: 0.75, port_length: 0 mm}
+  ev3: {type: valve, at: [724, 418], role: exhaust, diameter: 27.73 mm, lift: 9.03 mm, opens: 50 deg, closes: 12 deg, cd: 0.72, port_diameter: 36.08 mm, flip: true}
+  plug3: {type: spark_plug, at: [700, 420]}
+  inj3: {type: injector, at: [540, 380]}
+  cyl4: {type: cylinder, at: [700, 750], bore: 86 mm, stroke: 86 mm, rod: 141.9 mm, compression_ratio: 9.3, fires_at: 360 deg}
+  iv4: {type: valve, at: [676, 668], diameter: 32.25 mm, lift: 9.46 mm, closes: 48 deg, cd: 0.75, port_length: 0 mm}
+  ev4: {type: valve, at: [724, 668], role: exhaust, diameter: 27.73 mm, lift: 9.03 mm, opens: 50 deg, closes: 12 deg, cd: 0.72, port_diameter: 36.08 mm, flip: true}
+  plug4: {type: spark_plug, at: [700, 670]}
+  inj4: {type: injector, at: [540, 630]}
+  plenum: {type: volume, at: [360, 280], size: [80, 850], volume: 1.599 L}
+  throttle: {type: throttle, at: [295, 280], diameter: 62.94 mm}
+  airbox: {type: volume, at: [1860, 600], size: [100, 120], volume: 6 L}
+  crank: {type: crankshaft, at: [700, 940]}
+  dyno: {type: dyno, at: [860, 940]}
+  collector: {type: collector, at: [1380, 280]}
+  merge1: {type: collector, at: [1120, 200]}
+  merge2: {type: collector, at: [1120, 360]}
+  cat1: {type: catalyst, at: [1720, 280], diameter: 101.3 mm}
+  muffler3: {type: chamber_muffler, at: [2030, 280], length: 350 mm, shell: 149.3 mm, chambers: 2, tube: 47.99 mm}
+  muffler5: {type: absorber, at: [2370, 280], length: 400 mm, shell: 128 mm, core: 53.32 mm}
+  turbine: {type: turbine, at: [1540, 280], wheel: 54 mm, throat: 5.2 cm2}
+  compressor: {type: compressor, at: [1540, 540], wheel: 60 mm, inducer: 45 mm, flip: true}
+  wastegate: {type: relief_valve, at: [1540, 150], diameter: 29 mm, opens_at: 0.6 bar, full_at: 0.9 bar}
+  intercooler: {type: cooler, at: [135, 410], tubes: 299, turn: 270}
+pipes:
+  intake1: {from: 'plenum.port:0.0726', to: iv1.port, length: 369.6 mm, diameter: 41.96 mm}
+  intake2: {from: 'plenum.port:0.2070', to: iv2.port, length: 369.6 mm, diameter: 41.96 mm}
+  intake3: {from: 'plenum.port:0.3414', to: iv3.port, length: 369.6 mm, diameter: 41.96 mm}
+  intake4: {from: 'plenum.port:0.4758', to: iv4.port, length: 369.6 mm, diameter: 41.96 mm}
+  snorkel: {from: [2100, 600], to: 'airbox.port:0.3636', length: 250 mm, diameter: 70.49 mm}
+  exhaust1: {from: ev1.port, to: 'merge1.in:0.33', length: 900 mm, diameter: 37.55 mm, bends: 90 deg}
+  exhaust4: {from: ev4.port, to: 'merge1.in:0.67', length: 900 mm, diameter: 37.55 mm, bends: 90 deg}
+  secondary1: {from: merge1.out, to: 'collector.in:0.33', length: 720 mm, diameter: 43.18 mm}
+  exhaust2: {from: ev2.port, to: 'merge2.in:0.33', length: 900 mm, diameter: 37.55 mm, bends: 90 deg}
+  exhaust3: {from: ev3.port, to: 'merge2.in:0.67', length: 900 mm, diameter: 37.55 mm, bends: 90 deg}
+  secondary2: {from: merge2.out, to: 'collector.in:0.67', length: 720 mm, diameter: 43.18 mm}
+  pipe2: {from: cat1.out, to: muffler3.in, length: 1200 mm, diameter: 53.32 mm, bends: 90 deg}
+  pipe4: {from: muffler3.out, to: muffler5.in, length: 400 mm, diameter: 53.32 mm}
+  tailpipe: {from: muffler5.out, to: [2670, 280], length: 500 mm, diameter: 53.32 mm}
+  suction: {from: 'airbox.port:0.8182', to: compressor.in, length: 400 mm, diameter: 70.49 mm}
+  charge_hot: {from: compressor.out, to: intercooler.in, length: 500 mm, diameter: 50 mm}
+  duct: {from: intercooler.out, to: throttle.in, length: 500 mm, diameter: 70.49 mm}
+links:
+  - [iv1.seat, 'cyl1.head:0.2']
+  - [intake_cam.valves, iv1.cam]
+  - [ev1.seat, 'cyl1.head:0.8']
+  - [exhaust_cam.valves, ev1.cam]
+  - [plug1.tip, 'cyl1.head:0.5']
+  - [inj1.tip, intake1@90%]
+  - [cyl1.crank, crank.pins]
+  - [iv2.seat, 'cyl2.head:0.2']
+  - [intake_cam.valves, iv2.cam]
+  - [ev2.seat, 'cyl2.head:0.8']
+  - [exhaust_cam.valves, ev2.cam]
+  - [plug2.tip, 'cyl2.head:0.5']
+  - [inj2.tip, intake2@90%]
+  - [cyl2.crank, crank.pins]
+  - [iv3.seat, 'cyl3.head:0.2']
+  - [intake_cam.valves, iv3.cam]
+  - [ev3.seat, 'cyl3.head:0.8']
+  - [exhaust_cam.valves, ev3.cam]
+  - [plug3.tip, 'cyl3.head:0.5']
+  - [inj3.tip, intake3@90%]
+  - [cyl3.crank, crank.pins]
+  - [iv4.seat, 'cyl4.head:0.2']
+  - [intake_cam.valves, iv4.cam]
+  - [ev4.seat, 'cyl4.head:0.8']
+  - [exhaust_cam.valves, ev4.cam]
+  - [plug4.tip, 'cyl4.head:0.5']
+  - [inj4.tip, intake4@90%]
+  - [cyl4.crank, crank.pins]
+  - [throttle.out, 'plenum.port:0.7715']
+  - [crank.out, dyno.shaft]
+  - [turbine.out, cat1.in]
+  - [collector.out, turbine.in]
+  - [wastegate.in, turbine.in]
+  - [wastegate.out, turbine.out]
+  - [compressor.shaft, turbine.shaft]
+  - [wastegate.sense, charge_hot@50%]
+probes:
+  - {id: cylinder, part: cyl1, quantity: pressure, label: Cylinder 1 pressure}
+  - {id: exhaust_port, pipe: exhaust1, x: 10 mm, quantity: pressure, label: Exhaust port 1}
+  - {id: intake_port, pipe: intake1, x: 339.6 mm, quantity: pressure, label: Intake port 1}
+  - {id: tailpipe, pipe: tailpipe, x: 50%, quantity: pressure, label: Tailpipe}
+run: {rpm: 2600 rpm, throttle: 1.0}
+simulation: {tolerance: 0.015}

@@ -272,7 +272,7 @@ part("valve", "Poppet valve", "valves", "The valve of nearly every four-stroke. 
       table("flow_curve", "Flow bench data", [("lift", "Lift", "length", "mm"), ("cd", "Flow coefficient", "number", "")], "Flow coefficient on the curtain area (pi x diameter x lift) per lift", group="Flow"),
       mm("port_length", "Length of the port in the head", 0.07, 0, 1, "The channel between valve and flange, cooled by the head; 0: none", group="Port in the head"),
       mm("port_diameter", "Port diameter", None, 1e-3, 0.5, "Empty: matches the valves", group="Port in the head"),
-      temp("port_wall", "Port wall temperature", None, help="Empty: 480 K for exhaust, 340 K for intake", group="Port in the head", **ADV),
+      temp("port_wall", "Port wall temperature", None, help="Empty: 480 K for exhaust, 363 K for intake", group="Port in the head", **ADV),
       table("flow_cfm", "Flow bench data in cfm", [("lift", "Lift", "length", "mm"), ("cfm", "Flow at 28 inH2O", "number", "cfm")], "For all valves of this part together", group="Flow")],
      keywords="intake exhaust valve cam lift spring float", signals=[q("lift", "Lift", "length", "mm"), q("mass_flow", "Mass flow", "flow", "g/s"), q("seating", "Seating speed", "speed", "m/s"), q("area", "Open area", "area", "mm2")])
 part("piston_port", "Port in the cylinder wall", "valves", "A window that the piston uncovers: exhaust, transfer and intake ports of two-strokes, or the ports of an opposed-piston engine.", (40, 44),

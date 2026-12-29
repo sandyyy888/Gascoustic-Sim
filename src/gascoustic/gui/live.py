@@ -147,7 +147,8 @@ class Live(threading.Thread):
             for n in preset_names():
                 text, _ = read_text(n)
                 d = yaml.safe_load(text)
-                kind = "engine" if "engine" in d else "field" if "field" in d else "other"
+                kinds = {p.get("type") for p in (d.get("parts") or {}).values()}
+                kind = "engine" if "engine" in d or kinds & {"cylinder", "opposed_cylinder", "rotor"} else "field" if "field" in d else "other"
                 out.append({"id": n, "name": str(d.get("name", n)), "kind": kind, "description": " ".join(str(d.get("description") or "").split())})
             self._preset_list = out
         return self._preset_list

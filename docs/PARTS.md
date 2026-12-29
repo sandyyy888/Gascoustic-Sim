@@ -290,7 +290,7 @@ Connections: `seat` (Seat: cylinder side), `port` (Port: pipe side), `cam` (Cams
 | `flow_curve` | Flow bench data. Flow coefficient on the curtain area (pi x diameter x lift) per lift. table with Lift, Flow coefficient | empty |
 | `port_length` | Length of the port in the head. The channel between valve and flange, cooled by the head; 0: none | 70 mm |
 | `port_diameter` | Port diameter. Empty: matches the valves | automatic |
-| `port_wall` | Port wall temperature. Empty: 480 K for exhaust, 340 K for intake | automatic |
+| `port_wall` | Port wall temperature. Empty: 480 K for exhaust, 363 K for intake | automatic |
 | `flow_cfm` | Flow bench data in cfm. For all valves of this part together. table with Lift, Flow at 28 inH2O | empty |
 
 Can be measured: lift (`lift`), mass flow (`mass_flow`), seating speed (`seating`), open area (`area`).
