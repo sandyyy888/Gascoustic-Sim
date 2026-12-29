@@ -116,10 +116,14 @@ export class Bench {
     if (near(a.x, b.x, 0.6) || near(a.y, b.y, 0.6)) return [[a.x, a.y], [b.x, b.y]]; const o = 16, p = [a.x + a.dx * o, a.y + a.dy * o], q = [b.x + b.dx * o, b.y + b.dy * o];
     const mid = h(a) && h(b) ? [[(p[0] + q[0]) / 2, p[1]], [(p[0] + q[0]) / 2, q[1]]] : !h(a) && !h(b) ? [[p[0], (p[1] + q[1]) / 2], [q[0], (p[1] + q[1]) / 2]] : h(a) ? [[q[0], p[1]]] : [[p[0], q[1]]]; return [[a.x, a.y], p, ...mid, q, [b.x, b.y]];
   }
+  apart(l) { // two gas ports joined directly although they do not touch on the drawing
+    if (this.doc.portKind(l[0]) !== 'gas' || this.doc.portKind(l[1]) !== 'gas') return false; const a = this.doc.where(l[0], this.doc.rough(l[1])), b = this.doc.where(l[1], this.doc.rough(l[0])); return !!a && !!b && Math.hypot(a.x - b.x, a.y - b.y) > 14;
+  }
   wire(g, l, i, lit) {
-    const kind = this.doc.portKind(l[0]) === 'signal' || this.doc.portKind(l[1]) === 'signal' ? 'signal' : this.doc.portKind(l[0]) === 'shaft' ? 'shaft' : null; if (!kind) return; const P = this.wireWay(l); if (!P) return;
+    const kind = this.doc.portKind(l[0]) === 'signal' || this.doc.portKind(l[1]) === 'signal' ? 'signal' : this.doc.portKind(l[0]) === 'shaft' ? 'shaft' : this.apart(l) ? 'gas' : null; if (!kind) return; const P = this.wireWay(l); if (!P) return;
     const path = () => { g.beginPath(); P.forEach((p, j) => (j ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke(); }; g.lineJoin = 'round';
-    if (kind === 'shaft') { g.strokeStyle = lit ? INK : SOFT; g.lineWidth = 7; path(); g.strokeStyle = FIELD; g.lineWidth = 4.2; path(); g.strokeStyle = DARK.metal2; g.lineWidth = 1; path(); }
+    if (kind === 'gas') { g.strokeStyle = lit ? INK : DARK.metal2; g.lineWidth = 9; path(); g.strokeStyle = FIELD; g.lineWidth = 6; path(); g.strokeStyle = lit ? INK : DARK.metal2; g.lineWidth = 1.2; g.setLineDash([2, 5]); path(); g.setLineDash([]); } // joined without a pipe: no length, no volume
+    else if (kind === 'shaft') { g.strokeStyle = lit ? INK : SOFT; g.lineWidth = 7; path(); g.strokeStyle = FIELD; g.lineWidth = 4.2; path(); g.strokeStyle = DARK.metal2; g.lineWidth = 1; path(); }
     else { g.strokeStyle = lit ? INK : DARK.light; g.lineWidth = lit ? 2.2 : 1.3; g.setLineDash([5, 3.5]); path(); g.setLineDash([]); }
   }
   labels(g) {
@@ -201,7 +205,7 @@ export class Bench {
     if (best) return best;
     let pipe = null; for (const id of Object.keys(m.pipes)) { const b = this.reach(id); if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue; const n = nearestOnRoute(this.doc.route(id), x, y), w = this.width(id)(n.s / this.doc.route(id).length) / 2; if (n.d < w + 5 / k && (!pipe || n.d < pipe.d)) pipe = { type: 'pipe', id, f: n.s / this.doc.route(id).length, d: n.d, x: n.x, y: n.y }; }
     if (pipe) return pipe;
-    for (let i = m.links.length - 1; i >= 0; i--) { const l = m.links[i], kd = this.doc.portKind(l[0]); if (kd !== 'shaft' && kd !== 'signal') continue; const P = this.wireWay(l); if (!P) continue; for (let j = 1; j < P.length; j++) { const n = nearestOnRoute({ x: [P[j - 1][0], P[j][0]], y: [P[j - 1][1], P[j][1]], s: [0, 1] }, x, y); if (n.d < 6 / k) return { type: 'link', id: `link:${i}` }; } }
+    for (let i = m.links.length - 1; i >= 0; i--) { const l = m.links[i], kd = this.doc.portKind(l[0]); if (kd !== 'shaft' && kd !== 'signal' && !this.apart(l)) continue; const P = this.wireWay(l); if (!P) continue; for (let j = 1; j < P.length; j++) { const n = nearestOnRoute({ x: [P[j - 1][0], P[j][0]], y: [P[j - 1][1], P[j][1]], s: [0, 1] }, x, y); if (n.d < 6 / k) return { type: 'link', id: `link:${i}` }; } }
     for (let i = m.comments.length - 1; i >= 0; i--) { const c = m.comments[i], [w, h] = this.sizes?.get(c) || [100, 30]; if (x > c.at[0] && x < c.at[0] + w && y > c.at[1] && y < c.at[1] + h) return { type: 'note', id: `note:${i}`, i }; }
     return null;
   }

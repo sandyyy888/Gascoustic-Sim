@@ -65,7 +65,7 @@ export class Figures {
   show(v) {
     const [rpm, torque, power, ve, pmax, bmep, spark, bsfc, misfires, knock] = v, n = this.n, U = this.us, P = U ? 6894.757 : 1e5, f = (x) => (x == null ? '–' : num(x)); if (!this.shown) this.reveal(true);
     say(n[0], num(Math.round(rpm))); say(n[1], torque == null ? '–' : num(torque * (U ? 0.737562 : 1))); say(n[2], power == null ? '–' : num(power / (U ? 745.69987 : 1000))); say(n[3], ve == null ? '–' : num(ve * 100)); say(n[4], pmax == null ? '–' : num(pmax / P)); say(n[5], bmep == null ? '–' : num(bmep / P)); say(n[6], f(spark)); say(n[7], bsfc == null ? '–' : U ? num(bsfc / 608.2774) : num(Math.round(bsfc)));
-    const w = misfires ? `${misfires} cylinder${misfires > 1 ? 's' : ''} misfiring` : knock >= 1 ? 'Knocking' : ''; if (this.warn.hidden !== !w) this.warn.hidden = !w; say(this.warn, w);
+    const w = misfires ? `${misfires} cylinder${misfires > 1 ? 's' : ''} misfiring` : knock >= 1.15 ? 'Knocking' : ''; if (this.warn.hidden !== !w) this.warn.hidden = !w; say(this.warn, w);
   }
   hide() { this.reveal(false); }
   reveal(on) { this.shown = on; for (const n of this.n) n.closest('div').hidden = !on; if (!on) this.warn.hidden = true; if (on) this.tuner.hidden = true; }

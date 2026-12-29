@@ -57,6 +57,7 @@ class Expander:
     def __init__(self, raw):
         self.raw = raw
         self.parts, self.pipes, self.links = {}, {}, []
+        self.second, self.vee = set(), []
         cfg = self.cfg = Spec(raw)
         e = self.e = cfg.sub("engine")
         self.kind = e.choice("type", ("four-stroke", "two-stroke", "rotary"), "four-stroke")
@@ -152,6 +153,29 @@ class Expander:
             self.part(f"inj{c}", "injector", x - 160, y - 122, **{"lambda": lam})
             self.link(f"inj{c}.tip", f"intake{c}@90%")
 
+    # V engines are first laid out like an inline engine; then the second bank is mirrored to the other side.
+    def mark(self, before):
+        """Everything added since `before` belongs to the second bank."""
+        self.second |= ({*self.parts, *self.pipes} - before)
+
+    def names(self):
+        return {*self.parts, *self.pipes}
+
+    def mirror(self, axis, shift):
+        for id in self.second:
+            if id in self.parts:
+                p = self.parts[id]
+                p["at"] = [2 * axis - p["at"][0], p["at"][1] - shift]
+                if p["type"] != "volume":
+                    p["flip"] = not p.get("flip", False)
+                    if not p["flip"]:
+                        del p["flip"]
+            else:
+                p = self.pipes[id]
+                for e in ("from", "to"):
+                    if isinstance(p[e], list):
+                        p[e] = [2 * axis - p[e][0], p[e][1] - shift]
+
     def column(self, banks):
         y, now = {}, 0
         for b in banks:
@@ -190,7 +214,9 @@ class Expander:
         burn = self.combustion()
         self.vd, self.n = math.pi / 4 * bore**2 * stroke * n, n
         y = self.y = self.column(banks)
-        bottom = max(y.values()) + 190
+        self.vee = banks[1] if layout in ("v", "vr", "flat") and len(banks) == 2 else []
+        self.shift = y[banks[1][0]] - y[banks[0][0]] if self.vee else 0
+        bottom = max(v - (self.shift if c in self.vee else 0) for c, v in y.items()) + 190
         port = self.raw.get("exhaust") or {}
         port = Spec(port.get("port") if isinstance(port, dict) else None, "exhaust.port")
         Lp, Dp = port.length("length", 0.07), port.length("diameter", valves["exhaust"]["d"] * math.sqrt(valves["exhaust"]["count"]) * 0.92)
@@ -199,7 +225,7 @@ class Expander:
         for side, x in (("intake", X0 - 200), ("exhaust", X0 + 220)):
             self.part(f"{side}_cam", "camshaft", x, -180, label=f"{side.capitalize()} cam")
         for c in range(1, n + 1):
-            yy = y[c]
+            yy, before = y[c], self.names()
             self.part(f"cyl{c}", "cylinder", X0, yy, bore=mm(bore), stroke=mm(stroke), rod=mm(rod), compression_ratio=cr, fires_at=deg(phases[c]), pin_offset=mm(offset) if offset else None, **burn)
             for side, tag, dx, s in (("intake", "iv", -24, 0.2), ("exhaust", "ev", 24, 0.8)):
                 v = valves[side]
@@ -213,14 +239,21 @@ class Expander:
                 self.link(f"{side}_cam.valves", f"{tag}{c}.cam")
             self.ignition(c, X0, yy)
             self.link(f"cyl{c}.crank", "crank.pins")
-        self.crank(X0, bottom)
+            if c in self.vee:
+                self.mark(before)
         self.di, self.de = (valves[s]["d"] * math.sqrt(valves[s]["count"]) * 0.92 for s in ("intake", "exhaust"))
         self.phases = phases
         self.into = {c: f"iv{c}.port" for c in y}
         self.out = {c: f"ev{c}.port" for c in y}
         self.port_y = -90
+        self.axis = X0
         self.intake(banks)
+        self.crank(self.axis if self.vee else X0, bottom)
         self.exhaust(banks)
+        if self.vee:
+            self.mirror(self.axis, self.shift)
+            for side, x in (("intake", self.axis - 100), ("exhaust", self.axis + 100)):
+                self.parts[f"{side}_cam"]["at"] = [x, bottom + 110]
 
     # --- intake ---------------------------------------------------------------------------------------------------------------
     def intake(self, banks):
@@ -244,14 +277,17 @@ class Expander:
             self.part("charger", "supply", -420 if kind == "plenum" else 260, sum(ys) / len(ys), pressure=f"{boost / 1e5:g} bar", temperature=f"{Tc:g} K", label="Boost pressure")
             source = "charger.port"
         if kind == "individual":
+            self.axis = X0 - 450
             for c in y:
-                yy = y[c] + self.port_y
+                yy, before = y[c] + self.port_y, self.names()
                 if throttled:
                     self.part(f"throttle{c}", "throttle", X0 - 290, yy, diameter=mm(dth))
                     self.pipe(f"trumpet{c}", source or [X0 - 400, yy], f"throttle{c}.in", prof=[(0.0, dth * 1.15), (0.06, dth)], edges="bell")
                     self.pipe(f"intake{c}", f"throttle{c}.out", self.into[c], prof=prof, **wall)
                 else:
                     self.pipe(f"intake{c}", source or [X0 - 300, yy], self.into[c], prof=prof, edges="bell", **wall)
+                if c in self.vee:
+                    self.mark(before)
             s.done()
             return
         V, shared = s.positive("plenum", "volume", 0.8 * self.vd), s.flag("shared_plenum", True)
@@ -263,15 +299,35 @@ class Expander:
         Ls, Ds = sn.length("length", 0.25), sn.length("diameter", 1.12 * dth)
         sn.done()
         s.done()
+        self.axis = X0 - (340 if len(groups) == 1 else 900)
+        over = bool(self.vee) and len(groups) == 1  # one plenum between the banks, fed from above
         for g, cyls in enumerate(groups):
+            before = self.names()
             tag = "" if len(groups) == 1 else str(g + 1)
+            if over:
+                cyls = [c for c in cyls if c not in self.vee]
             y0, y1 = min(y[c] for c in cyls) + self.port_y, max(y[c] for c in cyls) + self.port_y
             yc, h = snap((y0 + y1) / 2), snap(y1 - y0) + 100
             w, px = 80, X0 - 340
             self.part(f"plenum{tag}", "volume", px, yc, size=[w, h], volume=f"{V / len(groups) * 1e3:.4g} L", wall_temperature=None)
             at = lambda side, yy: (w + (yy - (yc - h / 2)) if side == "r" else 2 * w + h + ((yc + h / 2) - yy)) / (2 * (w + h))  # noqa: E731  position along the edge
-            for c in cyls:
-                self.pipe(f"intake{c}", f"plenum{tag}.port:{at('r', y[c] + self.port_y):.4f}", self.into[c], prof=prof, edges=edges, **wall)
+            for c in [*cyls, *(self.vee if over else [])]:
+                place = at("l", y[c] - self.shift + self.port_y) if over and c in self.vee else at("r", y[c] + self.port_y)
+                self.pipe(f"intake{c}", f"plenum{tag}.port:{place:.4f}", self.into[c], prof=prof, edges=edges, **wall)
+            if over:
+                top, inlet = yc - h / 2, f"plenum.port:{w / 2 / (2 * (w + h)):.4f}"
+                if throttled:
+                    self.part("throttle", "throttle", px, top - 25, diameter=mm(dth), turn=90)
+                    self.parts["throttle"]["at"] = [px, int(top - 25)]
+                    self.link("throttle.out", inlet)
+                    top, inlet = top - 50, "throttle.in"
+                if box > 0:
+                    self.part("airbox", "volume", px, snap(top - 170), size=[120, 100], volume=f"{box * 1e3:.4g} L")
+                    self.pipe("duct", f"airbox.port:{(120 + 100 + 60) / 440:.4f}", inlet, Ld, Dd)
+                    self.pipe("snorkel", source or [px, snap(top - 380)], f"airbox.port:{60 / 440:.4f}", Ls, Ds)
+                else:
+                    self.pipe("duct", source or [px, snap(top - 160)], inlet, Ld, Dd)
+                continue
             left = f"plenum{tag}.port:{at('l', yc):.4f}"
             x = px - w / 2
             if throttled:
@@ -285,6 +341,8 @@ class Expander:
                 self.pipe(f"snorkel{tag}", source or [snap(x - 420), yc], f"airbox{tag}.port:{(100 + 120 + 100 + 60) / 440:.4f}", Ls, Ds)
             else:
                 self.pipe(f"duct{tag}", source or [snap(x - 200), yc], left, Ld, Dd)
+            if self.vee and g == 1:
+                self.mark(before)
 
     # --- exhaust ----------------------------------------------------------------------------------------------------------------------
     def exhaust(self, banks):
@@ -311,8 +369,12 @@ class Expander:
             k = (lens[c] / prof[-1][0]) if lens else 1.0
             self.pipe(f"exhaust{c}", self.out[c], target, prof=[(x * k, d) for x, d in prof], bends="90 deg")
 
-        lines = []  # [port, x, y, diameter]
+        lines, self.sides = [], []  # [port, x, y, diameter]
+        before = self.names()
         for b, bank in enumerate(banks):
+            if b == 1 and self.vee:
+                before = self.names()
+            self.sides += [b - 1] * (len(lines) - len(self.sides))  # the lines so far belong to the bank before
             tag = "" if len(banks) == 1 else "LR"[b] if len(banks) == 2 else str(b + 1)
             ys = [y[c] + self.port_y for c in bank]
             yc = snap(sum(ys) / len(ys))
@@ -356,6 +418,11 @@ class Expander:
                 for j, c in enumerate(bank):
                     primary(c, f"collector{tag}.in:{(j + 1) / (len(bank) + 1):.2f}")
                 lines.append([f"collector{tag}.out", x1 + 25, yc, math.sqrt(2.2) * prof[-1][1], None])
+        self.sides += [len(banks) - 1] * (len(lines) - len(self.sides))
+        if self.vee:
+            self.mark(before)
+        else:
+            self.sides = [0] * len(lines)
         system = s.raw("system", [{"pipe": {"length": 1.2}}])
         flanged = s.flag("flanged_exit", False)
         s.done()
@@ -387,6 +454,14 @@ class Expander:
             if kind in ("x_pipe", "y_pipe", "h_pipe"):
                 if len(lines) != 2:
                     raise ConfigError(f"{at}: {kind} needs exactly two parallel exhaust lines, there are {len(lines)}")
+                if self.vee and kind != "h_pipe":  # both sides meet below the engine and go on together
+                    y = max(p["at"][1] for p in self.parts.values() if p["at"][1] < 1e6 and p["type"] == "crankshaft") + 260
+                    for l in lines:
+                        l[1], l[2] = self.axis - 220, y
+                if kind != "h_pipe":
+                    self.sides = [0, 0]
+                elif self.vee:
+                    self.second.add(f"h{i}_2")
                 lines = self.cross(kind, s, i, lines)
                 s.done()
                 continue
@@ -400,17 +475,20 @@ class Expander:
                     self.part(name, "junction", x, l[2])
                     self.attach(l, f"{name}.port", x, l[2])
                     new += [[f"{name}.port", x, l[2] + (j - (k - 1) / 2) * 140, l[3] * 0.8, None] for j in range(k)]
+                self.sides = [q for q in self.sides for _ in range(k)]
                 lines = new
                 continue
             make = getattr(self, "el_" + kind, None)
             if make is None:
                 raise ConfigError(f"{at}: unknown element '{kind}' (use pipe, catalyst, muffler, resonator, quarter_wave, x_pipe, y_pipe, h_pipe or split)")
             new = []
-            for l in lines:
+            for l, side in zip(lines, self.sides):
                 count += 1
-                sub = Spec(body, f"{at}.{kind}")
+                sub, before = Spec(body, f"{at}.{kind}"), self.names()
                 new.append(make(sub, l, count, last, flanged))
                 sub.done()
+                if side and self.vee:
+                    self.mark(before)
             lines = new
 
     def el_pipe(self, s, l, k, last, flanged):

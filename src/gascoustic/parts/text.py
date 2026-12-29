@@ -116,45 +116,60 @@ def _air_side(m):
     return duct
 
 
+def _downstream(m, port):
+    """Everything behind a port, as names of parts and pipes."""
+    parts, pipes = [], []
+    while True:
+        try:
+            kind, i = _first_after(m, port)
+        except ConfigError:
+            return parts, pipes
+        if kind == "link":
+            nxt = m["links"][i][1]
+        else:
+            pipes.append(i)
+            nxt = m["pipes"][i]["to"]
+        if isinstance(nxt, list) or nxt.split(".")[0] in parts:
+            return parts, pipes
+        part = nxt.split(".")[0]
+        parts.append(part)
+        port = f"{part}.{'port' if m['parts'][part]['type'] in ('junction', 'volume', 'open_air') else 'out'}"
+
+
 def add_turbo(m, displacement, redline):
     """One turbocharger with wastegate and intercooler, sized for the displacement."""
     size = (displacement / 0.002) ** 0.5 * (redline / 7000) ** 0.4
     P, Q, K = m["parts"], m["pipes"], m["links"]
     outs = [f"{k}.out" for k, p in P.items() if p["type"] == "collector" and (k.startswith("collector"))]
-    if len(outs) != 1:  # two banks: lead them together first
-        ends = outs or [next(p["to"] for k, p in Q.items() if k.startswith("exhaust"))]
-        if len(ends) < 2:
-            raise ConfigError("a turbocharger needs an exhaust that comes together in one place")
-        x, y = max(P[e.split(".")[0]]["at"][0] for e in ends) + 200, sum(P[e.split(".")[0]]["at"][1] for e in ends) / len(ends)
-        P["merge"] = {"type": "collector", "at": [round(x, -1), round(y, -1)], "merge_angle": "30 deg"}
-        d0 = None
-        for j, e in enumerate(ends):
-            kind, i = _first_after(m, e)
-            if j == 0:
-                d0 = (kind, i)
-                if kind == "link":
-                    K[i][0] = "merge.out"
-                else:
-                    Q[i]["from"] = "merge.out"
-            else:
+    if not outs:
+        raise ConfigError("a turbocharger needs an exhaust that comes together in one place")
+    rest, tail = _downstream(m, outs[0])
+    kind, i = _first_after(m, outs[0])
+    vee = len(outs) > 1
+    if vee:  # two banks: lead them together first, below the engine
+        x, y = P["crank"]["at"][0] - 160, P["crank"]["at"][1] + 330
+        P["merge"] = {"type": "collector", "at": [x, y], "merge_angle": "30 deg"}
+        for j, e in enumerate(outs):
+            if j:
                 _drop_line(m, e)
-            Q[f"bank{j + 1}"] = {"from": e, "to": f"merge.in:{(j + 1) / (len(ends) + 1):.2f}", "length": "350 mm", "diameter": f"{48 * size:.3g} mm"}
-        outs = ["merge.out"]
-    src = outs[0]
-    x, y = P[src.split(".")[0]]["at"]
-    for p in P.values():  # make room
-        if p["at"][0] > x + 10:
-            p["at"] = [p["at"][0] + 260, p["at"][1]]
-    for p in Q.values():
+            Q[f"bank{j + 1}"] = {"from": e, "to": f"merge.in:{(j + 1) / (len(outs) + 1):.2f}", "length": "350 mm", "diameter": f"{48 * size:.3g} mm"}
+        src = "merge.out"
+    else:
+        src = outs[0]
+        x, y = P[src.split(".")[0]]["at"]
+    start = min([P[k]["at"][0] for k in rest] or [x + 260])
+    dx, dy = x + (420 if vee else 340) - start, (y - P[rest[0]]["at"][1]) if rest else 0
+    for k in rest:  # make room
+        P[k]["at"] = [int(P[k]["at"][0] + dx), int(P[k]["at"][1] + dy)]
+    for k in tail:
         for e in ("from", "to"):
-            if isinstance(p[e], list) and p[e][0] > x + 10:
-                p[e] = [p[e][0] + 260, p[e][1]]
-    kind, i = _first_after(m, src)
+            if isinstance(Q[k][e], list):
+                Q[k][e] = [int(Q[k][e][0] + dx), int(Q[k][e][1] + dy)]
     P["turbine"] = {"type": "turbine", "at": [int(x + 160), int(y)], "wheel": f"{54 * size:.3g} mm", "throat": f"{5.2 * size**2:.3g} cm2"}
-    P["compressor"] = {"type": "compressor", "at": [int(x - 20), int(y + 240)], "wheel": f"{60 * size:.3g} mm", "inducer": f"{45 * size:.3g} mm"}
-    P["wastegate"] = {"type": "relief_valve", "at": [int(x + 160), int(y - 150)], "diameter": f"{29 * size:.3g} mm", "opens_at": "0.6 bar", "full_at": "0.9 bar"}
+    P["compressor"] = {"type": "compressor", "at": [int(x + 160), int(y + 260)], "wheel": f"{60 * size:.3g} mm", "inducer": f"{45 * size:.3g} mm", "flip": True}
+    P["wastegate"] = {"type": "relief_valve", "at": [int(x + 160), int(y - 130)], "diameter": f"{29 * size:.3g} mm", "opens_at": "0.6 bar", "full_at": "0.9 bar"}
     if kind == "link":
-        K[i][0] = "turbine.out"
+        K[next(j for j, ln in enumerate(K) if ln[0] == outs[0])][0] = "turbine.out"
     else:
         Q[i]["from"] = "turbine.out"
     K += [[src, "turbine.in"], ["wastegate.in", "turbine.in"], ["wastegate.out", "turbine.out"], ["compressor.shaft", "turbine.shaft"]]
@@ -179,18 +194,26 @@ def _drop_line(m, start):
 
 
 def _through_cooler(m, machine, size):
-    """Lead the intake duct through the machine and an intercooler."""
+    """Lead the intake duct through the machine and an intercooler; the air filter moves to the machine."""
     P, Q, K = m["parts"], m["pipes"], m["links"]
     duct = _air_side(m)
     p = Q.pop(duct)
     d = p.get("diameter", "60 mm")
-    if isinstance(p["from"], list):
-        P["filter"] = {"type": "air_filter", "at": [int(P[machine]["at"][0] - 160), int(P[machine]["at"][1] + 160)]}
-        Q["suction"] = {"from": "filter.out", "to": f"{machine}.in", "length": "300 mm", "diameter": d}
-    else:
-        Q["suction"] = {"from": p["from"], "to": f"{machine}.in", "length": "400 mm", "diameter": d}
     x0, y0 = P[machine]["at"]
-    P["intercooler"] = {"type": "cooler", "at": [100, int(y0 + 60)], "tubes": max(int(300 * size**2), 50), "flip": True}
+    inlet = "in"
+    if isinstance(p["from"], list):
+        P["filter"] = {"type": "air_filter", "at": [x0 + 260, y0 + 90], "flip": True}
+        Q["suction"] = {"from": "filter.out", "to": f"{machine}.{inlet}", "length": "300 mm", "diameter": d}
+    else:
+        box = p["from"].split(".")[0]
+        P[box]["at"] = [x0 + 320, y0 + 60]
+        Q["suction"] = {"from": f"{box}.port:{360 / 440:.4f}", "to": f"{machine}.{inlet}", "length": "400 mm", "diameter": d}
+        for k, q in Q.items():
+            if q["to"] and not isinstance(q["to"], list) and q["to"].startswith(f"{box}.") and isinstance(q["from"], list):
+                q["from"], q["to"] = [x0 + 560, y0 + 60], f"{box}.port:{160 / 440:.4f}"
+    throttle = P[p["to"].split(".")[0]]["at"]
+    left = min(q["at"][0] for q in P.values()) - 160
+    P["intercooler"] = {"type": "cooler", "at": [int(left), int((throttle[1] + y0) / 2)], "tubes": max(int(300 * size**2), 50), "turn": 270}
     Q["charge_hot"] = {"from": f"{machine}.out", "to": "intercooler.in", "length": "500 mm", "diameter": f"{50 * size:.3g} mm"}
     Q[duct] = {"from": "intercooler.out", "to": p["to"], "length": "500 mm", "diameter": d}
 
