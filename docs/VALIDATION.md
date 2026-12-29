@@ -54,7 +54,7 @@ Reference: exact solution of the Riemann problem (argon).
 | 10:1: position of the shock | 0.8988 m | 0.9005 m | -0.20 % | 0.5 % |
 | 10:1: mass and energy lost | 2.22e-16  | 0  | +2.2e-16 | 1e-12 |
 | 1000:1 at 3000 K: pressure behind the shock | 449.5 kPa | 449.6 kPa | -0.01 % | 0.2 % |
-| 1000:1 at 3000 K: speed behind the shock | 1,414 m/s | 1,415 m/s | -0.02 % | 0.2 % |
+| 1000:1 at 3000 K: speed behind the shock | 1,415 m/s | 1,415 m/s | -0.01 % | 0.2 % |
 | 1000:1 at 3000 K: position of the shock | 0.8888 m | 0.888 m | +0.08 % | 0.5 % |
 | 1000:1 at 3000 K: mass and energy lost | 4.44e-16  | 0  | +4.4e-16 | 1e-12 |
 
@@ -67,7 +67,7 @@ Reference: conservation laws; exact Riemann solution.
 | 1000 bar, 5000 K against 0.01 bar: shock position | 0.9988 m | 0.9579 m | +4.26 % | 5 % |
 | the same: mass and energy lost | 2.22e-16  | 0  | +2.2e-16 | 1e-12 |
 | tearing gas apart at Mach 3: lowest pressure is positive | 1  | 1  | +0.00 % | 0 % |
-| the same: mass lost | 2.22e-16  | 0  | +2.2e-16 | 1e-09 |
+| the same: mass lost | 0  | 0  | +0 | 1e-09 |
 
 ### Emptying a vessel through a choked hole
 
@@ -128,10 +128,10 @@ Reference: transmission loss 10 lg(1 + (m - 1/m)² sin²(kL)/4).
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| attenuation at 100 Hz | 12.63 dB | 12.62 dB | +0.00065 | 0.4 |
-| attenuation at 286 Hz | 18.1 dB | 18.1 dB | +0.00076 | 0.4 |
-| attenuation at 450 Hz | 14.07 dB | 14.07 dB | +0.00067 | 0.4 |
-| attenuation at 800 Hz | 17.66 dB | 17.65 dB | +0.0022 | 0.4 |
+| attenuation at 100 Hz | 12.63 dB | 12.62 dB | +0.00069 | 0.4 |
+| attenuation at 286 Hz | 18.1 dB | 18.1 dB | +0.00084 | 0.4 |
+| attenuation at 450 Hz | 14.07 dB | 14.07 dB | +0.00093 | 0.4 |
+| attenuation at 800 Hz | 17.65 dB | 17.65 dB | +0.0011 | 0.4 |
 
 ### Compression in a cylinder without heat loss
 
@@ -148,10 +148,10 @@ Reference: typical published ranges (Heywood; port-injected engines with 10-11:1
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| mean effective pressure | 12.5 bar | 12 bar | +4.15 % | 12 % |
-| fuel consumption | 253.6 g/kWh | 255 g/kWh | -0.56 % | 10 % |
-| volumetric efficiency | 97.89 % | 95 % | +3.05 % | 10 % |
-| peak pressure | 71.05 bar | 80 bar | -11.19 % | 20 % |
+| mean effective pressure | 12.53 bar | 12 bar | +4.42 % | 12 % |
+| fuel consumption | 252.9 g/kWh | 255 g/kWh | -0.84 % | 10 % |
+| volumetric efficiency | 97.88 % | 95 % | +3.03 % | 10 % |
+| peak pressure | 75.45 bar | 80 bar | -5.69 % | 20 % |
 
 ### Mazda R26B four-rotor racing engine
 
@@ -159,8 +159,8 @@ Reference: published: 608 Nm at 6500 rpm, 515 kW at 9000 rpm; port details are e
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| torque at 6500 rpm | 530 Nm | 608 Nm | -12.84 % | 15 % |
-| power at 9000 rpm | 512.9 kW | 515 kW | -0.41 % | 15 % |
+| torque at 6500 rpm | 533.7 Nm | 608 Nm | -12.23 % | 15 % |
+| power at 9000 rpm | 513.2 kW | 515 kW | -0.34 % | 15 % |
 
 ### Muffler in three dimensions with offset pipes
 
@@ -202,9 +202,9 @@ Reference: Lalor, Grover and Priede (1980), petrol engine 91 x 77 mm; valve seat
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| level at 1000 rpm | 76.31 dB(A) | 75 dB(A) | +1.3 | 4 |
-| valves touch down at 1000 rpm | 0.03776 m/s | 0.06 m/s | -0.022 | 0.05 |
-| level at 3000 rpm | 90.12 dB(A) | 90 dB(A) | +0.12 | 4 |
+| level at 1000 rpm | 76.33 dB(A) | 75 dB(A) | +1.3 | 4 |
+| valves touch down at 1000 rpm | 0.03777 m/s | 0.06 m/s | -0.022 | 0.05 |
+| level at 3000 rpm | 90.15 dB(A) | 90 dB(A) | +0.15 | 4 |
 
 ### Pitch of a horn that passes a microphone
 
@@ -221,10 +221,10 @@ Reference: conservation of energy on the turbo shaft; typical figures of 2.0 lit
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| work of the turbine against the compressor | 1.005  | 1  | +0.49 % | 3 % |
-| compressor work | 9.415 kW | 11 kW | -14.41 % | 40 % |
-| mean effective pressure at 4000 rpm | 20.13 bar | 20 bar | +0.65 % | 20 % |
-| fuel consumption | 274.3 g/kWh | 265 g/kWh | +3.49 % | 12 % |
+| work of the turbine against the compressor | 1.002  | 1  | +0.25 % | 3 % |
+| compressor work | 9.402 kW | 11 kW | -14.52 % | 40 % |
+| mean effective pressure at 4000 rpm | 19.87 bar | 20 bar | -0.67 % | 20 % |
+| fuel consumption | 278 g/kWh | 265 g/kWh | +4.92 % | 12 % |
 
 ### Flute played at A4
 

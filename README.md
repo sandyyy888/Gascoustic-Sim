@@ -236,7 +236,7 @@ All numbers: [docs/VALIDATION.md](docs/VALIDATION.md). All models and limits: [d
 | `python` is not found | Install Python and tick "Add python.exe to PATH", or try `py` instead of `python` |
 | The first start seems stuck | It is preparing the solver. Give it two minutes; the terminal shows a message |
 | No sound | Press *Sound*; browsers only allow sound after a click. Check the volume slider |
-| The sound stutters | Your computer cannot keep up. Set *Detail* at the bottom to a lower value, or close other programs. *Record* is always in full quality |
+| The bottom line says less than 100 % of real time | Your computer cannot keep up. The sound does not break: it repeats engine cycles, with the right pitch, but revving up takes longer than in reality. *Detail: Automatic* already chose the coarsest grid that helps; closing other programs or plugging in the charger may do more. *Record* is always in full quality |
 | "graphs 60 per s" on a fast screen | Plug in the charger and switch off the browser's energy saver |
 | The engine does not run | Look at *Messages*. Common: no spark plug, no injector, no crankshaft, valves both set to *Intake* |
 | "Knocking" | The fuel explodes by itself. Lower the compression ratio, raise the octane number, or use less boost |

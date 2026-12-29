@@ -80,11 +80,13 @@ def quantity(kind, ch, fluid, area=0.0, diameter=0.0):
 
 
 class Session:
-    def __init__(self, project: Project, sim_rate=None):
+    def __init__(self, project: Project, sim_rate=None, live=False):
         if project.net is None:
             raise ValueError("this project is a 2D field; open it with FieldSession")
         self.project, self.net = project, project.net
         self.rate = float(sim_rate or project.settings["sim_rate"])
+        if live and project.kind == "engine":  # one step per sample even at full load; instruments keep their exact lengths
+            self.net.live, self.net.margin = True, 1.7
         self.sim = project.net.build(self.rate, project.settings["cfl"], project.settings["seed"])
         self.mics = project.microphones(self.sim.sources)
         opt = project.settings
@@ -125,11 +127,18 @@ class Session:
             self.program.step(self.sim, STEP if self.next_program == 0 else max(t - self.next_program + STEP, STEP))
             self.next_program = t + STEP
 
-    def capture(self, frames, every) -> Block:
-        """Advance by a fixed number of samples while storing the complete state every few samples."""
+    def advance(self, frames, every=0):
+        """Advance by a fixed number of samples; `listen` turns the result into sound, also in another thread."""
         self._automate()
         self._control()
-        return self._block(self.sim.run(frames=frames, snap_every=every))
+        return self.sim.run(frames=frames, snap_every=every)
+
+    def listen(self, record) -> Block:
+        return self._block(record)
+
+    def capture(self, frames, every) -> Block:
+        """Advance by a fixed number of samples while storing the complete state every few samples."""
+        return self.listen(self.advance(frames, every))
 
     def run(self, seconds) -> Block:
         """Advance; controls are updated every few milliseconds."""

@@ -304,3 +304,62 @@ def test_compressor_at_rest_moves_no_air():
     s = session({"c": {"type": "compressor"}}, {"p": {"from": [0, 0], "to": "c.in", "length": 0.4, "diameter": 0.05}, "q": {"from": "c.out", "to": [900, 0], "length": 0.4, "diameter": 0.05}})
     s.run(0.6)
     assert abs(s.sim.pipe_state("p")["u"].mean()) < 0.02
+
+
+def test_live_view_needs_one_step_per_sample():
+    """Two steps where 1.02 would do made a slow laptop fall behind, and the sound broke up."""
+    s = Session(load("v8_flatplane"), 12000.0, live=True)
+    s.sim.set("rpm", 5600, now=True)
+    s.sim.model.crank[0, L.X_OMEGA] = 5600 / RPM
+    s.run(0.2)
+    before = s.sim.total_steps
+    s.sim.run(frames=600)
+    assert (s.sim.total_steps - before) / 600 < 1.15
+
+
+def test_live_grid_gives_the_same_torque():
+    found = []
+    for rate, live in ((32000.0, False), (8000.0, True)):
+        s = Session(load("i4_2.0"), rate, live=live)
+        s.sim.set("rpm", 4000, now=True)
+        s.sim.model.crank[0, L.X_OMEGA] = 4000 / RPM
+        s.run(0.6)
+        found.append(np.mean([(s.run(0.03), s.engine()["torque"])[1] for _ in range(8)]))
+    assert found[1] == pytest.approx(found[0], rel=0.04)
+
+
+@pytest.mark.parametrize("name", ["single_450", "flute"])
+def test_live_thread_survives_restless_hands(name):
+    import time
+
+    from gascoustic.gui.live import Live
+
+    out = []
+    live = Live(out.append)
+    live.clients = 1
+    live.start()
+    live.post({"cmd": "file", "source": name})
+    stream = lambda: sum(not isinstance(m, dict) for m in list(out))  # noqa: E731
+    end = time.monotonic() + 240  # the first start may have to compile
+    while stream() < 5 and time.monotonic() < end:
+        time.sleep(0.05)
+    pipe = next(iter(live.project.raw["pipes"]))
+    for k in range(40):
+        live.post([{"cmd": "param", "id": pipe, "key": "diameter", "value": f"{30 + k / 4} mm"}, {"cmd": "listen", "kind": "mic", "id": 0}, {"cmd": "probe_add", "quantity": "sound", "pipe": pipe, "x": 0.01},
+                   {"cmd": "detail", "rate": 12000 if k % 8 else 16000}, {"cmd": "pause", "value": k % 10 < 5}][k % 5])
+        time.sleep(0.02)
+    live.post({"cmd": "pause", "value": False})
+    while (live.todo or not live.q.empty()) and time.monotonic() < end:
+        time.sleep(0.05)
+    time.sleep(0.5)
+    n = stream()
+    time.sleep(1.0)
+    assert stream() > n + 20 and not [m for m in out if isinstance(m, dict) and m["type"] == "error"]
+    live.quit = True
+
+
+def test_only_the_newest_slider_value_counts():
+    from gascoustic.gui.live import same_target
+
+    a = {"cmd": "param", "id": "p", "key": "length", "value": 1}
+    assert same_target(a, {**a, "value": 2}) and not same_target(a, {**a, "key": "diameter"}) and not same_target({"cmd": "restart"}, {"cmd": "restart"})

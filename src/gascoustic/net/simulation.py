@@ -54,6 +54,7 @@ class Simulation:
         self._blown = [(i, *d["blow"]) for i, d in enumerate(network.nodes.values()) if d.get("blow")]
         self._mixture = [i for i, d in enumerate(network.nodes.values()) if d.get("mixture")]
         self.total_steps = 0
+        self._wall_due = 0.0
         comps = network.fluid.components  # gases that are identical to the first need no transport
         self.scalars = 2 if comps[2] != comps[0] else 1 if comps[1] != comps[0] else 0
         seed_random(seed)
@@ -120,8 +121,10 @@ class Simulation:
             if k < 0:
                 raise SimulationError(self._diagnose())
             self.total_steps += k
-            if self._walls:
-                self._update_walls((b - a) / self.rate)
+            self._wall_due += (b - a) / self.rate
+            if self._walls and self._wall_due >= 0.0199:  # metal is slow: no need to look every millisecond
+                self._update_walls(self._wall_due)
+                self._wall_due = 0.0
         if len(parts) == 1:
             joined = parts[0]
         else:

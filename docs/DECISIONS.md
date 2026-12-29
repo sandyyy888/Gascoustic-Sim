@@ -86,6 +86,11 @@ critical enough to stop and ask.
   down. The header shows the rate that is really reached. Measured on a computer *without* any
   graphics chip and a 240 Hz screen: about 200 per second at rest, 140 to 185 while parts are dragged or the board is zoomed, about 1 ms of work per picture. A window cannot show more pictures than the screen: on a
   60 Hz laptop display the limit is 60, and browsers reduce it further in battery-saving mode.
+* **The sound never waits for the simulation.** A user's recording showed silence twice a second: their laptop reached 42 % of real time, and the player paused whenever its reserve was used up. Now it goes back
+  by whole engine cycles (or periods of a tone) and blends over at the matching point. Pitch and rhythm stay right; changes take longer. The price: at 42 % each cycle is heard two or three times.
+* **One step per sample in the live view.** The grid was so tight that a sample often needed 1.02 to 1.2 steps, which means two. Live cells are now 17 % longer, pipes shorter than a cell count as one cell, and
+  steps may use 98 % of the stability limit. Together with a second thread for sound and graphs this halves the load. Full-load torque on the coarsest live grid differs from the fine one by less than 1 % for
+  five of seven engines and by 2 to 5 % for two small ones. Recordings and studies keep the old grid.
 * **The coloured machine view may be slow, the graphs may not.** The machine is redrawn about 16 times
   per second from one captured cycle per second, replayed like under a timing light, because at
   3000 rpm the real motion is a blur.
