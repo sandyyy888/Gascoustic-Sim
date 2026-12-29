@@ -72,7 +72,7 @@ Next time only the last line is needed. If you have a graphics card, `pip instal
 5. **Drag a part in.** Take an *Absorption muffler* or a *Quarter-wave tube* from the left and drop it onto the tailpipe.
    It builds itself into the pipe. Ctrl+Z takes it out again.
 6. **Measure the power.** *Tools* and *Simulation* in the menu hold the power curve, studies and the optimiser.
-7. **Try another machine** with *File, Open an example*: the car, the flute, the opposed-piston engine.
+7. **Try another machine** with *File, Open example*: the car, the flute, the opposed-piston engine.
 
 *Help* in the menu has a short guide and all keyboard shortcuts.
 
@@ -87,15 +87,15 @@ Next time only the last line is needed. If you have a graphics card, `pip instal
 
 | Do this | How |
 | --- | --- |
-| Move around | drag the empty board; mouse wheel to zoom; `F` or the frame button to see everything |
+| Move around | drag the empty board; mouse wheel to zoom; `0` or the frame button to see everything |
 | Connect | drag from a dot on one part to a dot on another |
 | Branch a pipe | drop the end of a pipe onto another pipe |
-| Turn, mirror, delete | `R`, `F` while a part is selected, `Del` |
+| Turn, mirror, delete | select the part, then `R`, `F` or `Del` |
 | Undo, redo | Ctrl+Z, Ctrl+Y |
 | Copy, paste, duplicate | Ctrl+C, Ctrl+V, Ctrl+D |
 | Measure | *Probe* in the toolbar, then click a pipe or part |
 | Save, open | Ctrl+S; projects are kept in *Documents/Gascoustic* |
-| See the model as text | *Edit* menu; changes there also change the drawing |
+| See the model as text | Ctrl+E; changes there also change the drawing |
 
 You can type any unit: `380 mm`, `15 in`, `1.2 bar`, `15 psi`. You can also type a formula, `=primary*1.1`, with your own variables.
 
