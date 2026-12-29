@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 SMALLEST = 0.2  # cells with less gas than this share become solid
+MERGE = 0.95  # cells with less gas than this share exchange it with a neighbour after every step
 SNAP = 0.03  # walls closer than this (in cells) to a corner are moved onto it
 
 
@@ -83,11 +84,11 @@ class Cells:
 
     # open faces (x low, x high, y low, y high), 1 / volume, weights of the wall's flux on shaded faces,
     # wall area (x, y; positive if the wall lies on the low side), extra pressure area of rings, wall normal
-    # (into the gas), friction factor, centroid of the gas, middle of the wall. Then distances along the wall,
-    # to the middle of the wall from the centroid; from there to the open part of the shaded x and y face; lever
-    # arms that move the face pressures to the middle of the open parts; and which neighbours the gas reaches
-    (AXL, AXH, AYL, AYH, IV, WXL, WXH, WYL, WYH, NX, NY, SRC, UX, UY, FR, CX, CY, WX, WY, TW, TX, TY, BX, BY, NB) = range(25)
-    COLUMNS = 25
+    # (into the gas), friction factor, centroid of the gas; distance along the wall from there to the middle
+    # of the wall; lever arms that move the face pressures to the middle of the open parts; which neighbours
+    # the gas reaches
+    (AXL, AXH, AYL, AYH, IV, WXL, WXH, WYL, WYH, NX, NY, SRC, UX, UY, FR, CX, CY, TW, BX, BY, NB) = range(21)
+    COLUMNS = 21
     AROUND = ((0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1))  # (dj, di), bit by bit
 
     def __init__(self, phi, r0=None):
@@ -136,6 +137,7 @@ class Cells:
     def _table(self, cj, ci, poly, J, I, r0):
         n, t = len(cj), np.zeros((len(cj), self.COLUMNS))
         self.table = t.astype(np.float32)
+        self.pairs, self.share = np.zeros((0, 3), np.int32), np.zeros((0, 2), np.float32)
         if n == 0:
             return
         ny, nx = self.solid.shape
@@ -215,15 +217,29 @@ class Cells:
         ux, uy = np.where(A > 1e-9, Nx / np.maximum(A, 1e-9), 1.0), np.where(A > 1e-9, Ny / np.maximum(A, 1e-9), 0.0)
         dist = np.maximum(np.abs((cx - wx) * ux + (cy - wy) * uy), 0.1)
         along = lambda x, y: y * ux - x * uy  # noqa: E731
-        hx, hy = t[:, self.WXH] > 0, t[:, self.WYH] > 0
         t[:, self.TW] = along(wx - cx, wy - cy)
-        t[:, self.TX] = along(np.where(hx, 1.0, 0.0) - wx, np.where(hx, mid[1], mid[0]) - wy)
-        t[:, self.TY] = along(np.where(hy, mid[3], mid[2]) - wx, np.where(hy, 1.0, 0.0) - wy)
         t[:, self.BX], t[:, self.BY] = along(arm[1, 0] - arm[0, 0], arm[1, 1] - arm[0, 1]), along(arm[3, 0] - arm[2, 0], arm[3, 1] - arm[2, 1])
         for col, v in ((self.AXL, axl), (self.AXH, axh), (self.AYL, yl), (self.AYH, yh), (self.IV, iv), (self.NX, Nx), (self.NY, Ny), (self.SRC, S),
-                       (self.UX, ux), (self.UY, uy), (self.FR, np.hypot(xh - xl, yh - yl) / (dist * V)), (self.CX, cx), (self.CY, cy), (self.WX, wx), (self.WY, wy)):
+                       (self.UX, ux), (self.UY, uy), (self.FR, np.hypot(xh - xl, yh - yl) / (dist * V)), (self.CX, cx), (self.CY, cy)):
             t[:, col] = v
         self.table = t.astype(np.float32)
+        # small cells share their gas with the neighbour away from the wall after every step
+        size = 1 / iv * rc
+        whole = self.vol * (1.0 if r0 is None else (r0 + np.arange(ny) + 0.5)[:, None])
+        side = np.where(np.abs(ux) > np.abs(uy), np.where(ux > 0, 1, 0), np.where(uy > 0, 3, 2))
+        other = np.where(np.abs(ux) > np.abs(uy), np.where(uy > 0, 3, 2), np.where(ux > 0, 1, 0))
+        open_ = np.stack([L, R, B, T], 1)
+        side = np.where(open_[np.arange(n), side], side, np.where(open_[np.arange(n), other], other, np.argmax(open_, 1)))
+        s = np.nonzero((V < MERGE) & open_.any(1))[0]
+        step = np.array(self.AROUND)[side[s]]
+        nj, ni = cj[s] + step[:, 0], ci[s] + step[:, 1]
+        m = self.cut[nj, ni]
+        vn = np.where(m >= 0, size[np.maximum(m, 0)], whole[nj, ni])
+        count = np.zeros((ny, nx))
+        np.add.at(count, (nj, ni), 1)
+        wn = vn / (1 + count[nj, ni])  # what the neighbour brings in, when several small cells lean on it
+        self.pairs = np.stack([s, nj, ni], 1).astype(np.int32)
+        self.share = np.stack([wn / (size[s] + wn), size[s] / vn * wn / (size[s] + wn)], 1).astype(np.float32)
 
     def outline(self, phi=None):
         """The walls as line pieces [n, 4] in cells (x0, y0, x1, y1), for drawing."""

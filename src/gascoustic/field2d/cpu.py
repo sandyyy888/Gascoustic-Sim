@@ -33,14 +33,12 @@ F = np.float32
 ZERO, ONE, TWO, THREE, SIX, HALF, FIFTH, EIGHTH, TWELFTH = F(0), F(1), F(2), F(3), F(6), F(0.5), F(0.2), F(0.125), F(1 / 12)
 TWOTHIRDS, LIM, TINY, TENTH, TEN, THIRD, FLAT0, MILLI = F(2 / 3), F(1.25), F(1e-30), F(0.1), F(10), F(0.33), F(0.75), F(1e-3)
 AXL, IV, WXL, NX, SRC, UX, UY, FR = K.AXL, K.IV, K.WXL, K.NX, K.SRC, K.UX, K.UY, K.FR
-CX, CY, WX, WY, TW, TX, BX, NB = K.CX, K.CY, K.WX, K.WY, K.TW, K.TX, K.BX, K.NB
+CX, CY, TW, BX, NB = K.CX, K.CY, K.TW, K.BX, K.NB
 AROUND = np.array(K.AROUND, np.int32)
 # Columns of the wall states. Density, velocity, p' and share right at the wall; pressure lever in x and y;
 # what to add to the cell's present density, velocity and p' to get to the wall half a step later; changes of
 # density, velocity and p' along the wall per cell
 LEVER, STEP, SLOPE, WCOLS = 5, 7, 11, 15
-import os  # DEBUG
-DS, DK, DM, DF = [F(x) for x in os.environ.get('DBG', '1,1,1,1').split(',')]
 # rows of the working lines
 E0, FLT, CS, GEO, GM, FX, LS, RS, ROWS = 5, 15, 16, 17, 18, 20, 28, 34, 40
 
@@ -209,12 +207,6 @@ def _line(n, k, w, g, geo):
     return top
 
 
-@nb.njit(**INLINE)
-def _state_flux(r, un, ut, p, y, p0, f):
-    fm, ke = r * un, HALF * r * (un * un + ut * ut)
-    f[0], f[1], f[2], f[3], f[4], f[5], f[6] = fm, fm * un + p, fm * ut, fm * y, p, un * (p0 + p), un * (ke + p0 + p)
-
-
 @nb.njit(**FAST)
 def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, hi, rf, axi, work, speed, tid):
     """Advance rows a..b by one 1D step along the row. U: [5, rows, cells] = rho', m_n, m_t, p', rho Y."""
@@ -224,7 +216,6 @@ def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, h
     p0, r0 = g[G.P0], g[G.RHO0]
     two = g[G.TWO] > ZERO
     top = ZERO
-    fb = np.zeros(7, F)
     for j in range(a, b):
         i = 0
         while i < nx:
@@ -253,7 +244,7 @@ def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, h
                 for h in range(NG):
                     q, t = first + step * (min(h, n - 1) if bc != OPEN else 0), first - step * (h + 1)
                     if c >= 0 and bc != OPEN:  # a slanted wall: the mirror image lies beside this row
-                        _mirror(w, first, t, wall[c], table[c], d, HALF - F(step * (h + 1)))
+                        _mirror(w, first, t, wall, table, c, d, HALF - F(step * (h + 1)))
                     else:
                         for v in range(5):
                             w[v, t] = w[v, q]
@@ -270,7 +261,7 @@ def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, h
                     w[FX, f] = w[FX + 2, f] = w[FX + 3, f] = w[FX + 5, f] = w[FX + 6, f] = ZERO
                     w[FX + 1, f] = w[FX + 4, f]
             if busy[j]:
-                _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w, fb)
+                _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w)
             elif axi:
                 _update_ring(U, j, i0, 0, n, k, r0, p0, g, two, w, rf)
             else:
@@ -284,14 +275,14 @@ def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, h
 
 
 @nb.njit(**INLINE)
-def _mirror(w, q, t, ws, tc, d, at):
+def _mirror(w, q, t, wall, table, c, d, at):
     """State at the mirror image of the point `at` (cells along the row, from the corner of the cut cell q).
     Close to a wall the gas changes along the wall but hardly across it."""
-    nn, nt = tc[UX + d], tc[UY - d]
-    s = (HALF - tc[CY - d]) * nn - (at - tc[CX + d]) * nt  # distance along the wall
+    nn, nt = table[c, UX + d], table[c, UY - d]
+    s = (HALF - table[c, CY - d]) * nn - (at - table[c, CX + d]) * nt  # distance along the wall
     z = ONE if d == 0 else -ONE
-    w[0, t], w[3, t] = w[0, q] + z * s * ws[SLOPE], w[3, q] + z * s * ws[SLOPE + 3]
-    w[1, t], w[2, t] = w[1, q] + z * s * ws[SLOPE + 1 + d], w[2, q] + z * s * ws[SLOPE + 2 - d]
+    w[0, t], w[3, t] = w[0, q] + z * s * wall[c, SLOPE], w[3, q] + z * s * wall[c, SLOPE + 3]
+    w[1, t], w[2, t] = w[1, q] + z * s * wall[c, SLOPE + 1 + d], w[2, q] + z * s * wall[c, SLOPE + 2 - d]
     w[4, t] = w[4, q]
 
 
@@ -365,62 +356,67 @@ def _update_ring(U, j, i0, q0, n, k, r0, p0, g, two, w, rf):
         P[q] = _new_pressure(ro, r0 + R[q], M[q], T[q], Y[q], un[q], ut[q], P[q], kb * h5[q] - ka * f5[q], kb * h6[q] - ka * f6[q], gm[q], r0, p0, g, two)
 
 
-@nb.njit(**FAST)
-def _wall_flux(w, f, ws, tc, d, shift, r0, p0, q, fb):
-    """Flux of the gas at the wall of the cut cell in column f, `shift` cells along the wall from its middle.
-    What passes "through" a slanted wall in one sweep comes back in the other one, because the gas moves
-    along the wall. The pressure answers to the velocity of this very moment."""
-    un = (w[1, f] + ws[STEP + 1 + d]) * tc[UX + d] + (w[2, f] + ws[STEP + 2 - d]) * tc[UY - d]
-    p = _reflected(w[3, f] + ws[STEP + 3], (r0 + w[0, f]) * w[CS, f] * un, p0, q)
-    if shift == ZERO:
-        _state_flux(ws[0], ws[1 + d], ws[2 - d], ws[3], ws[4], p0, fb)
-        fb[1] += p - ws[3]
-    else:
-        _state_flux(ws[0] + shift * ws[SLOPE], ws[1 + d] + shift * ws[SLOPE + 1 + d], ws[2 - d] + shift * ws[SLOPE + 2 - d], p + shift * ws[SLOPE + 3], ws[4], p0, fb)
+@nb.njit(**INLINE)
+def _wall_flux(w, f, wall, table, c, d, r0, p0, q):
+    """Flux of the gas right at the wall of the cut cell c in column f (mass, normal and tangential momentum,
+    second gas, two energies). What passes "through" a slanted wall in one sweep comes back in the other
+    one, because the gas moves along the wall. The pressure answers to the velocity of this very moment."""
+    z = (w[1, f] + wall[c, STEP + 1 + d]) * table[c, UX + d] + (w[2, f] + wall[c, STEP + 2 - d]) * table[c, UY - d]
+    r, un, ut, p = wall[c, 0], wall[c, 1 + d], wall[c, 2 - d], wall[c, 3]
+    fm = r * un
+    return (fm, fm * un + _reflected(w[3, f] + wall[c, STEP + 3], (r0 + w[0, f]) * w[CS, f] * z, p0, q), fm * ut, fm * wall[c, 4],
+            un * (p0 + p), un * (HALF * r * (un * un + ut * ut) + p0 + p))
+
+
+@nb.njit(**INLINE)
+def _blend(w, h, z, x, y):
+    """Add z (y - x) to the flux at face h."""
+    w[FX, h] += z * (y[0] - x[0])
+    w[FX + 1, h] += z * (y[1] - x[1])
+    w[FX + 2, h] += z * (y[2] - x[2])
+    w[FX + 3, h] += z * (y[3] - x[3])
+    w[FX + 5, h] += z * (y[4] - x[4])
+    w[FX + 6, h] += z * (y[5] - x[5])
+
+
+@nb.njit(**INLINE)
+def _flux_at(w, h):
+    return w[FX, h], w[FX + 1, h], w[FX + 2, h], w[FX + 3, h], w[FX + 5, h], w[FX + 6, h]
 
 
 @nb.njit(**FAST)
-def _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w, fb):
+def _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w):
     """A run that contains cut cells."""
-    X = w[FX:FX + 7]
-    lo, hi, wl, wh = AXL + 2 * d, AXL + 1 + 2 * d, WXL + 2 * d, WXL + 1 + 2 * d
-    x = np.empty(7, F)
-    for q in range(n):  # flux times open area; where a wall shades the face, blended with the shaded cell's own
+    lo, hi, wl, wh, q0 = AXL + 2 * d, AXL + 1 + 2 * d, WXL + 2 * d, WXL + 1 + 2 * d, g[G.Q0]
+    for q in range(n):  # flux times open area; where a wall shades the face, blended with the flux at the wall
         c = cut[j, i0 + q]
         if c < 0:
             continue
         f = NG + q
         before, after = cut[j, i0 + q - 1] if q > 0 else -1, cut[j, i0 + q + 1] if q < n - 1 else -1
-        for side in range(2):
-            if side == 0 and before >= 0:
-                continue  # done with the cell before
-            h = f + side
-            for v in range(7):
-                x[v] = X[v, h]
-                if v != 4:
-                    X[v, h] *= table[c, hi if side else lo]
-            z = table[c, wh if side else wl]
-            if z > ZERO:
-                _wall_flux(w, f, wall[c], table[c], d, table[c, TX + d], r0, p0, g[G.Q0], fb)
-                for v in range(7):
-                    if v != 4:
-                        X[v, h] += z * (fb[v] - x[v])
-            if side == 1 and after >= 0 and table[after, wl] > ZERO:
-                _wall_flux(w, f + 1, wall[after], table[after], d, table[after, TX + d], r0, p0, g[G.Q0], fb)
-                for v in range(7):
-                    if v != 4:
-                        X[v, h] += table[after, wl] * (fb[v] - x[v])
+        own = _wall_flux(w, f, wall, table, c, d, r0, p0, q0)
+        if before < 0:  # otherwise done with the cell before
+            x = _flux_at(w, f)
+            _blend(w, f, ONE - table[c, lo], x, (ZERO, ZERO, ZERO, ZERO, ZERO, ZERO))
+            if q > 0:  # not on the border of the field
+                _blend(w, f, table[c, wl], x, own)
+        x = _flux_at(w, f + 1)
+        _blend(w, f + 1, ONE - table[c, hi], x, (ZERO, ZERO, ZERO, ZERO, ZERO, ZERO))
+        if q < n - 1:
+            _blend(w, f + 1, table[c, wh], x, own)
+            if after >= 0 and table[after, wl] > ZERO:
+                _blend(w, f + 1, table[after, wl], x, _wall_flux(w, f + 1, wall, table, after, d, r0, p0, q0))
     q = 0
     while q < n:
         c = cut[j, i0 + q]
         if c < 0:
-            q0 = q
+            first = q
             while q < n and cut[j, i0 + q] < 0:
                 q += 1
             if axi:
-                _update_ring(U, j, i0, q0, q - q0, k, r0, p0, g, two, w, rf)
+                _update_ring(U, j, i0, first, q - first, k, r0, p0, g, two, w, rf)
             else:
-                _update(U, j, i0, q0, q - q0, k, r0, p0, g, two, w)
+                _update(U, j, i0, first, q - first, k, r0, p0, g, two, w)
             continue
         f, i = NG + q, i0 + q
         ra = rb = ONE
@@ -428,19 +424,15 @@ def _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w,
             rc = HALF * (rf[i] + rf[i + 1])
             ra, rb = rf[i] / rc, rf[i + 1] / rc
         kv, nw = k * table[c, IV], table[c, NX + d]
-        _wall_flux(w, f, wall[c], table[c], d, ZERO, r0, p0, g[G.Q0], fb)
-        for v in range(7):
-            fb[v] = rb * X[v, f + 1] - ra * X[v, f] - nw * fb[v]
-        fb[1] -= wall[c, LEVER + d]
-        if axi:
-            fb[1] -= table[c, SRC] * w[3, f]
+        o, a, b = _wall_flux(w, f, wall, table, c, d, r0, p0, q0), _flux_at(w, f), _flux_at(w, f + 1)
         ro = r0 + U[0, j, i]
-        U[0, j, i] -= kv * fb[0]
-        U[1, j, i] -= kv * fb[1]
-        U[2, j, i] -= kv * fb[2]
-        U[4, j, i] -= kv * fb[3]
+        force = wall[c, LEVER + d] + (table[c, SRC] * w[3, f] if axi else ZERO)
+        U[0, j, i] -= kv * (rb * b[0] - ra * a[0] - nw * o[0])
+        U[1, j, i] -= kv * (rb * b[1] - ra * a[1] - nw * o[1] - force)
+        U[2, j, i] -= kv * (rb * b[2] - ra * a[2] - nw * o[2])
+        U[4, j, i] -= kv * (rb * b[3] - ra * a[3] - nw * o[3])
         U[3, j, i] = _new_pressure(ro, r0 + U[0, j, i], U[1, j, i], U[2, j, i], U[4, j, i], w[1, f], w[2, f], U[3, j, i],
-                                   kv * fb[5], kv * fb[6], w[GM, f], r0, p0, g, two)
+                                   kv * (rb * b[4] - ra * a[4] - nw * o[4]), kv * (rb * b[5] - ra * a[5] - nw * o[5]), w[GM, f], r0, p0, g, two)
         q += 1
 
 
@@ -458,14 +450,14 @@ def _reflected(p, z, p0, q):
     return p - z * sqrt(ONE - q * z / (p0 + p)) if z < ZERO else max(p - z, FIFTH * (p0 + p) - p0)
 
 
-@nb.njit(**PAR)
-def wall_states(U, at, cut, table, g, k, wall):
+@nb.njit(**FAST)
+def _wall_states(U, at, cut, table, g, k, wall, first, last):
     """For every cut cell: how the gas changes along the wall (from the neighbours), then its state right at
     the wall and at the shaded faces half a step later. At the wall it moves along the wall, so what one
     sweep pushes through is exactly what the other one takes back."""
     p0, r0, q = g[G.P0], g[G.RHO0], g[G.Q0]
     two = g[G.TWO] > ZERO
-    for c in nb.prange(len(at)):
+    for c in range(first, last):
         j, i, t, ws = at[c, 0], at[c, 1], table[c], wall[c]
         r = r0 + U[0, j, i]
         u, v, p, y = U[1, j, i] / r, U[2, j, i] / r, U[3, j, i], U[4, j, i] / r
@@ -502,15 +494,54 @@ def wall_states(U, at, cut, table, g, k, wall):
         v1 = v - hk * (ut * s2 + nx * s3 / r)
         p1 = p - hk * (ut * s3 + r * c2 * st)
         d = t[TW]
-        rw, uw, vw, pw = r + DS * (r1 - r) + d * DF * s0, u + DS * (u1 - u) + d * DF * s1, v + DS * (v1 - v) + d * DF * s2, p + DS * (p1 - p) + d * DF * s3
+        rw, uw, vw, pw = r1 + d * s0, u1 + d * s1, v1 + d * s2, p1 + d * s3
         if rw < HALF * r or rw > TWO * r or p0 + pw < HALF * (p0 + p) or p0 + pw > TWO * (p0 + p):
             rw, uw, vw, pw = r, u, v, p
         ws[STEP], ws[STEP + 1], ws[STEP + 2], ws[STEP + 3] = rw - r, uw - u, vw - v, pw - p
         un = uw * nx + vw * ny
         ps = _reflected(pw, rw * sqrt(c2) * un, p0, q)
         ws[0], ws[1], ws[2], ws[3], ws[4] = max(rw + (ps - pw) / c2, F(0.3) * rw), uw - un * nx, vw - un * ny, ps, y
-        ws[LEVER], ws[LEVER + 1] = DK * s3 * t[BX], DK * s3 * t[BX + 1]
-        ws[SLOPE], ws[SLOPE + 1], ws[SLOPE + 2], ws[SLOPE + 3] = DM * s0, DM * s1, DM * s2, DM * s3
+        ws[LEVER], ws[LEVER + 1] = s3 * t[BX], s3 * t[BX + 1]
+        ws[SLOPE], ws[SLOPE + 1], ws[SLOPE + 2], ws[SLOPE + 3] = s0, s1, s2, s3
+
+
+@nb.njit(**PAR)
+def wall_states(U, at, cut, table, g, k, wall, n):
+    for t in nb.prange(n):
+        _wall_states(U, at, cut, table, g, k, wall, len(at) * t // n, len(at) * (t + 1) // n)
+
+
+@nb.njit(**FAST)
+def share_out(U, at, pairs, share, g, old):
+    """State redistribution (after Berger & Giuliani 2021): each cut cell evens out with its neighbour away
+    from the wall. Mass, momentum and energy of the pair stay the same. This is what keeps slivers stable;
+    a version that spared the slope along the wall lost less sound but grew at some angles."""
+    p0, r0 = g[G.P0], g[G.RHO0]
+    two = g[G.TWO] > ZERO
+    for q in range(len(pairs)):
+        c, a, b = pairs[q]
+        j, i = at[c, 0], at[c, 1]
+        r, rn = r0 + U[0, j, i], r0 + U[0, a, b]
+        u, v, un, vn = U[1, j, i] / r, U[2, j, i] / r, U[1, a, b] / rn, U[2, a, b] / rn
+        ig = ONE / _gm1((p0 + U[3, j, i]) / r, U[4, j, i] / r, g, two)
+        for e in (0, 1, 2, 4):
+            old[q, e] = U[e, a, b] - U[e, j, i]
+        old[q, 3], old[q, 5] = ig * (U[3, a, b] - U[3, j, i]) + HALF * (rn * (un * un + vn * vn) - r * (u * u + v * v)), ig
+    for q in range(len(pairs)):
+        c, a, b = pairs[q]
+        _give(U, at[c, 0], at[c, 1], share[q, 0], old[q], r0)
+        _give(U, a, b, -share[q, 1], old[q], r0)
+
+
+@nb.njit(**INLINE)
+def _give(U, j, i, s, d, r0):
+    r = r0 + U[0, j, i]
+    ke = HALF * (U[1, j, i] ** 2 + U[2, j, i] ** 2) / r
+    U[0, j, i] += s * d[0]
+    U[1, j, i] += s * d[1]
+    U[2, j, i] += s * d[2]
+    U[4, j, i] += s * d[4]
+    U[3, j, i] += (s * d[3] + ke - HALF * (U[1, j, i] ** 2 + U[2, j, i] ** 2) / (r0 + U[0, j, i])) / d[5]
 
 
 @nb.njit(**PAR)
@@ -571,6 +602,7 @@ class CpuBackend:
         s, c = self.s, self.s.cells
         self.at, self.table = c.at, c.table if len(c.table) else np.zeros((1, K.COLUMNS), F)
         self.wall = np.zeros((len(self.table), WCOLS), F)
+        self.pairs, self.share, self.old = c.pairs, c.share, np.zeros((len(c.pairs), 6), F)
         cut = np.where(s.mask >= 2, -1, c.cut).astype(np.int32)
         sx, sy = np.ones((s.ny, s.nx), np.uint8), np.ones((s.ny, s.nx), np.uint8)
         sx[:, :-1], sy[:-1] = c.ax[:, 1:-1] <= 0, c.ay[1:-1] <= 0
@@ -602,7 +634,7 @@ class CpuBackend:
             src = np.ascontiguousarray(src, F).reshape(-1, 5)
             flipped = src[:, [0, 2, 1, 3, 4]]
             if len(self.at):
-                wall_states(self.U, self.at, self.cut[0], self.table, g, k, self.wall)
+                wall_states(self.U, self.at, self.cut[0], self.table, g, k, self.wall, self.work.shape[0])
             for d in ((1, 0) if self.flip else (0, 1)):
                 if d == 0:
                     sweep(self.U, self.kind[0], self.stop[0], self.cut[0], self.busy[0], self.table, self.wall, src, 0, k, g, s.bc[0], s.bc[1], self.rf, False, self.work, sp)
@@ -610,6 +642,8 @@ class CpuBackend:
                     transpose(self.U, self.T, True)
                     sweep(self.T, self.kind[1], self.stop[1], self.cut[1], self.busy[1], self.table, self.wall, flipped, 1, k, g, s.bc[2], s.bc[3], self.rf, s.axisymmetric, self.work, sp)
                     transpose(self.T, self.U, True)
+            if len(self.pairs):
+                share_out(self.U, self.at, self.pairs, self.share, g, self.old)
             self.flip = not self.flip
             if damping is not None:
                 damp(self.U, damping)
