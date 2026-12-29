@@ -19,7 +19,7 @@ import numpy as np
 import yaml
 
 from ..audio.signal import spl, spl_a
-from ..config import QUANTITIES, Project, _Loader, build_project, read_text
+from ..config import Project, _Loader, build_project, read_text
 from ..net import layout as L
 from ..session import UNITS, Block, Session
 from ..units import ConfigError, parse
@@ -274,7 +274,7 @@ def place_id(net, text) -> str:
         return text
     parts = text.split(":")
     quantity = "pressure"
-    if len(parts) > 1 and parts[-1] in QUANTITIES:
+    if len(parts) > 1 and parts[-1] in UNITS:
         quantity = parts.pop()
     if parts[0] in net.nodes and len(parts) == 1:
         net.probe(text, node=parts[0], kind=quantity)
@@ -335,6 +335,8 @@ def start(raw, overrides=None, point=None, places=(), rate=RATE, smooth=False) -
         hold(s, float(parse(want.pop("rpm", s.sim.get("rpm")), "rpm", "rpm")))
         if smooth:  # every cycle alike, for derivatives and fits
             s.sim.model.cyl_f[:, L.CF_COV] = 0.0
+            s.sim.model.cyl_f[:, L.CF_KSTEP] = -1.0  # knock is judged by its index, it does not jump in and out
+            s.sim.model.amb[3] = s.sim.model.amb[10] = 0.0  # no random flow noise
     for k, v in want.items():
         if k == "rpm":
             raise ConfigError("rpm needs an engine")

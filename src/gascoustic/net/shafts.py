@@ -100,10 +100,14 @@ def shafts(m, dt):
             if x[r, X_ENGINE] > 0.5:
                 new = max(new, 0.0)
             if r == 0:
-                if u[U_IDLE] > 0.0:  # idle air control: a slow integrator with a proportional part
+                if u[U_IDLE] > 0.0:  # idle air: a slow integrator, and a quick part that looks half a second ahead
+                    fall = (x[r, X_TAVG] - load) / x[r, X_INERTIA] * 30.0 / pi
                     err = (u[U_IDLE] - rpm) / u[U_IDLE]
-                    m.ctrl[U_SPARE] = min(max(m.ctrl[U_SPARE] + dt * 0.12 * err, 0.0), 0.3)
-                    u[U_SPARE] = min(max(m.ctrl[U_SPARE] + 0.15 * err, 0.0), 0.4)
+                    soon = min(max(err - 0.5 * fall / u[U_IDLE], -1.0), 1.0)
+                    if err < 0.0 and fall < 0.0:  # still coasting down: keep what the last idle needed
+                        err = 0.0
+                    m.ctrl[U_SPARE] = min(max(m.ctrl[U_SPARE] + dt * 0.06 * min(max(err, -1.0), 1.0), 0.0), 0.3)
+                    u[U_SPARE] = min(max(m.ctrl[U_SPARE] + 0.1 * soon, 0.6 * m.ctrl[U_SPARE]), 0.4)
                 else:
                     u[U_SPARE] = 0.0
         x[r, X_OMEGA] = new

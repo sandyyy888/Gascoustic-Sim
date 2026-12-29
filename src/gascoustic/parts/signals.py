@@ -188,7 +188,7 @@ class Program:
 
     def run_ecu(self, p, read):
         maps = {k: Surface(p[k]) if p[k] else None for k in ("ignition_map", "lambda_map", "boost_map", "cam_map")}
-        s = {"i": 0.0, "duty": 0.0, "lam": None}
+        s = {"i": 0.0, "air": None}
         boost_nodes = []  # where charge pressure is measured: behind the last compressor or blower
         for mach in self.net.machines:
             if mach["kind"] in ("compressor", "blower"):
@@ -216,7 +216,11 @@ class Program:
                 shift = -45.0 * p["overrun_fuel"]
             if p["anti_lag"] and pedal < 0.1 and rpm > 2000:
                 shift, fuel = -35.0, 1.0
-                c[L.U_SPARE] = max(c[L.U_SPARE], 0.25)
+                if s["air"] is None:
+                    s["air"] = c[L.U_SPARE]
+                c[L.U_SPARE] = 0.25
+            elif s["air"] is not None:  # back to what idling needs
+                c[L.U_SPARE], s["air"] = s["air"], None
             c[L.U_SPARK], c[L.U_FUEL] = shift, fuel
             top = p["limiter"] or 1.03 * self.net.meta.get("redline", 7000.0)
             if p["launch"] > 0 and self.values.get(("car", "standing"), 0.0) > 0.5:
@@ -245,7 +249,7 @@ class Program:
         red, idle = net.meta.get("redline", 7000.0), net.meta.get("idle", 900.0)
         k = next(j for j, d in enumerate(net.loads) if d["i"][0] == L.L_ROAD)
         wheel, x = net.loads[k]["i"][1], abs(getattr(p, "ratio", 1.0)) or 1.0
-        s = {"gear": 1, "wait": 0.0, "slip": True, "since": 0.0}
+        s = {"gear": 1, "wait": 0.0, "slip": True, "since": 0.0, "air": None}
         up = p["shift_up"] or 0.985 * red
         chosen = net.controls.get(f"{p.id}.gear")
 
@@ -270,8 +274,12 @@ class Program:
                 m.ctrl[engage] = 0.0
                 m.ctrl[L.U_IGN] = 0.0 if s.get("up") else 1.0
                 if not s.get("up"):
-                    m.ctrl[L.U_SPARE] = max(m.ctrl[L.U_SPARE], 0.3)
+                    if s["air"] is None:
+                        s["air"] = m.ctrl[L.U_SPARE]
+                    m.ctrl[L.U_SPARE] = 0.3
                 return
+            if s["air"] is not None:  # the blip is over: back to what idling needs
+                m.ctrl[L.U_SPARE], s["air"] = s["air"], None
             m.ctrl[L.U_IGN] = 1.0
             if s["gear"] == 0:
                 m.ctrl[engage] = 0.0

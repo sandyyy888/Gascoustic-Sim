@@ -82,7 +82,7 @@ def test_goals_and_optimising_an_engine(raw):
     g = Goal.of("power >= 100 kW at rpm=6000")
     assert g.value == 1e5 and g.points == [{"rpm": 6000}] and len(Goal.of("max torque at rpm=3000:6000:1000").points) == 4
     b = optimise(raw, ["engine.compression_ratio=9:12"], ["max torque at rpm=5000"], 8, 2, RATE, polish=False)
-    assert b.after.values[0] > 11.5 and b.after.score <= b.before.score
+    assert 10 < b.after.values[0] < 12 and b.after.score <= b.before.score
 
 
 # --- measurements ---------------------------------------------------------------------------------------------

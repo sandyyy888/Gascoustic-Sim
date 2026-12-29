@@ -214,7 +214,7 @@ part("rotor", "Wankel rotor", "engine", "One rotor in its housing: three chamber
       P("intake_area", "Intake port area", "area", 11e-4, "cm2", 1e-6, 0.1, group="Ports"), num("intake_cd", "Intake flow coefficient", 0.72, 0.1, 1.2, group="Ports", **ADV), deg("intake_ramp", "Opening ramp", 70.0, 5, 200, group="Ports", **ADV),
       deg("exhaust_opens", "Exhaust opens before BDC", 75.0, -90, 180, group="Ports"), deg("exhaust_closes", "Exhaust closes after TDC", 48.0, -90, 180, group="Ports"),
       P("exhaust_area", "Exhaust port area", "area", 9e-4, "cm2", 1e-6, 0.1, group="Ports"), num("exhaust_cd", "Exhaust flow coefficient", 0.70, 0.1, 1.2, group="Ports", **ADV), deg("exhaust_ramp", "Exhaust ramp", 45.0, 5, 200, group="Ports", **ADV),
-      P("seal_leak", "Apex seal leak", "area", 0.6e-6, "mm2", 0, 1e-3, help="Per seal; leaks into the neighbouring chamber", group="Losses"),
+      P("seal_leak", "Apex seal leak", "area", 0.4e-6, "mm2", 0, 1e-3, help="Per seal; leaks into the neighbouring chamber", group="Losses"),
       deg("ca50", "Half burned at", 10.0, -30, 90, group="Combustion", live=True), deg("burn_delay", "Ignition delay", 10.0, 0, 90, group="Combustion", **ADV), deg("burn_duration", "Burn duration", 80.0, 10, 200, group="Combustion", **ADV),
       pct("efficiency", "Combustion efficiency", 0.95, 0, 1, group="Combustion", **ADV), pct("variation", "Cycle-to-cycle variation", 0.03, 0, 0.5, group="Combustion", **ADV)] + WARM,
      keywords="wankel rotary 13b epitrochoid", signals=CYL_SIGNALS)

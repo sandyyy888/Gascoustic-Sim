@@ -9,10 +9,11 @@ engine:
   rod: 105 mm
   compression_ratio: 12.5
   redline: 11000 rpm
+  octane: 98
   idle: 1700 rpm
   intake_valves:  {count: 2, diameter: 37 mm, lift: 10 mm, opens: 22 deg, closes: 58 deg, cd: 0.80}
   exhaust_valves: {count: 2, diameter: 31 mm, lift: 9 mm, opens: 55 deg, closes: 22 deg, cd: 0.76}
-  combustion: {lambda: 0.88}
+  combustion: {lambda: 0.88, tumble: 0.6}
 intake:
   type: individual
   runner: {length: 200 mm, diameter: 46 mm}

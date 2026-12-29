@@ -147,7 +147,13 @@ class Session:
             w = max(0.35, 12 * 60 * m["nrev"] / max(self.sim.rpm, 300.0))
         if w > 0:
             keep, self.auto = self.auto, []
+            film = self.sim.model.inj_f
+            tau = film[:, L.JF_TAU].copy()
+            fast = np.where(film[:, L.JF_FILM] > 0, np.minimum(tau, 0.02), tau)  # fuel on the intake walls would need seconds to settle
+            film[:, L.JF_TAU] = fast
             self.run(w)
+            film[:, L.JF_MASS] *= tau / np.maximum(fast, 1e-9)
+            film[:, L.JF_TAU] = tau
             self.auto = keep
             t = self.sim.time
             for a in self.auto:

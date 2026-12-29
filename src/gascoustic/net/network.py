@@ -582,6 +582,7 @@ class Network:
                     crank[0, getattr(L, key)] = val
                 elif key.startswith("U_"):
                     ctrl[getattr(L, key)] = val
+            ctrl[L.U_SPARE] = 0.03 if ctrl[L.U_IDLE] > 0 else 0.0  # where the idle controller begins
         for d in self.controls.values():
             ctrl[d["slot"]] = d["value"]
         if len(ci):

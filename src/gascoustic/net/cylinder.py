@@ -521,5 +521,5 @@ def knock_integral(m, dt):
         Tu = cf[c, CF_TIGN] * exp(0.237 * log(max(p / cf[c, CF_PIGN], 0.05)))
         tau = 17.68e-3 * (cf[c, CF_OCT] / 100.0) ** 3.402 * exp(-1.7 * log(p / 101325.0) + 3800.0 / Tu)
         cf[c, CF_KNOCK] += dt / tau
-        if cf[c, CF_KNOCK] >= 1.0 and ci[c, CI_COMB] == B_FLAME:
+        if cf[c, CF_KNOCK] >= 1.0 and ci[c, CI_COMB] == B_FLAME and cf[c, CF_KSTEP] >= 0.0:  # below 0: only the index
             ci[c, CI_KNOCKED] = 1

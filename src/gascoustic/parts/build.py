@@ -306,7 +306,8 @@ class Builder:
         return self.net.node(name, "wall")
 
     def meeting_point(self, g, members):
-        first = next((k for k in members if self.m.parts[k[0]].type.id in ("junction", "collector", "resonator", "quarter_wave", "x_pipe")), None)
+        first = next((k for k in members if self.m.parts[k[0]].type.id in ("junction", "collector", "resonator", "quarter_wave")), None)
+        seat = any((self.m.parts[k[0]].type.id, k[1]) in (("valve", "seat"), ("piston_port", "cylinder")) for k in members)
         V = 0.0
         if first:
             p = self.m.parts[first[0]]
@@ -317,7 +318,7 @@ class Builder:
             name = f"{g[1]}@{g[2] * 1e3:.0f}mm" if g[0] == "@" else f"{g[1]}.{g[2]}"
         if name in self.net.nodes:
             name += "'"
-        if not self.ends.get(g) and not self.on_pipe(g):
+        if seat or (not self.ends.get(g) and not self.on_pipe(g)):
             # devices bolted to each other: the little room between them
             d = max([self.bore(self.m.parts[k[0]]) for k in members] or [0.04])
             return self.net.node(name, "volume", V=max(V, circle(d) * 0.8 * d), T=self.temperature(g))
@@ -395,6 +396,7 @@ class Builder:
                 self.m.error(f"'{a.id}' and '{b.id}' are already joined through other gears with a different ratio, so nothing could turn", a.id, a.port)
         self.rows: dict[tuple, int] = {}
         self.base: dict[tuple, float] = {}
+        self.engine_inputs: dict[str, float] = {}
         drivers = [(p.id, q) for p in self.of("crankshaft") for q in ("pins",)] + [(p.id, "shaft") for p in self.of("rotor")]
         drivers += [(p.id, q.id) for p in self.of("cylinder", "opposed_cylinder") for q in p.type.ports if q.kind == "shaft"]
         self.main = None
@@ -1382,6 +1384,9 @@ class Builder:
         self.inner(p, "branch", End(a, dir=(0, 1, 0)), End(self.net.node(f"{p.id}.end", "wall")), p["length"], "branch", T=0.85, diameter=p["diameter"])
 
     def make_x_pipe(self, p):
+        if not any(self.used((p.id, q)) for q in ("in1", "in2", "out1", "out2")):
+            self.m.info("is not connected to anything", p.id)
+            return
         centre = self.net.node(p.id, "junction", T=self.temperature(self.group((p.id, "in1"))))
         half = math.radians(p["angle"] / 2)
         for port, sx, sy in (("in1", -1, -1), ("in2", -1, 1), ("out1", 1, -1), ("out2", 1, 1)):
