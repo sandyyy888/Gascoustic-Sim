@@ -81,8 +81,14 @@ class Cells:
     over distance to the wall and volume, for the two velocity components.
     """
 
-    AXL, AXH, AYL, AYH, IV, WXL, WXH, WYL, WYH, NX, NY, SRC, UX, UY, FR = range(15)
-    COLUMNS = 15
+    # open faces (x low, x high, y low, y high), 1 / volume, weights of the wall's flux on shaded faces,
+    # wall area (x, y; positive if the wall lies on the low side), extra pressure area of rings, wall normal
+    # (into the gas), friction factor, centroid of the gas, middle of the wall. Then distances along the wall,
+    # to the middle of the wall from the centroid; from there to the open part of the shaded x and y face; lever
+    # arms that move the face pressures to the middle of the open parts; and which neighbours the gas reaches
+    (AXL, AXH, AYL, AYH, IV, WXL, WXH, WYL, WYH, NX, NY, SRC, UX, UY, FR, CX, CY, WX, WY, TW, TX, TY, BX, BY, NB) = range(25)
+    COLUMNS = 25
+    AROUND = ((0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1))  # (dj, di), bit by bit
 
     def __init__(self, phi, r0=None):
         phi = np.where(np.abs(phi) < SNAP, 0.0, phi)
@@ -98,7 +104,7 @@ class Cells:
         zero = (phi[:-1, :-1] < 0).astype(int) + (phi[:-1, 1:] < 0) + (phi[1:, 1:] < 0) + (phi[1:, :-1] < 0)
         vol = np.where(corners > 0, 1.0, 0.0)
         # cells that the wall passes through: polygon of the gas part, corner by corner
-        J, I = np.nonzero((corners > 0) & (zero > 0) | (corners == 1))
+        J, I = np.nonzero((corners > 0) & (zero > 0))
         poly = _polygons(phi, J, I)
         vol[J, I] = poly[0]
         solid = vol < SMALLEST
@@ -111,6 +117,7 @@ class Cells:
             solid |= blocked
         vol[solid] = 0.0
         self.solid, self.ax, self.ay, self.vol = solid, ax, ay, vol
+        self.phi = phi
         partial = np.zeros_like(solid)
         for a in (ax[:, :-1], ax[:, 1:], ay[:-1], ay[1:]):
             partial |= (a > 0) & (a < 1)
@@ -128,44 +135,93 @@ class Cells:
 
     def _table(self, cj, ci, poly, J, I, r0):
         n, t = len(cj), np.zeros((len(cj), self.COLUMNS))
+        self.table = t.astype(np.float32)
+        if n == 0:
+            return
+        ny, nx = self.solid.shape
         xl, xh, yl, yh, V = self.ax[cj, ci], self.ax[cj, ci + 1], self.ay[cj, ci], self.ay[cj + 1, ci], self.vol[cj, ci]
         where = np.full(self.solid.shape, -1)
         where[J, I] = np.arange(len(J))
         k = where[cj, ci]
-        cx, cy, wx, wy = (np.where(k >= 0, q[np.maximum(k, 0)], d) if len(J) else np.full(n, d) for q, d in zip(poly[1:], (0.5, 0.5, 0.5, 0.5)))
+        cx, cy, wx, wy, wl = (np.where(k >= 0, q[np.maximum(k, 0)], d) for q, d in zip(poly[1:], (0.5, 0.5, 0.5, 0.5, 0.0)))
         for lo, hi, a, b in ((xl, xh, self.WXL, self.WXH), (yl, yh, self.WYL, self.WYH)):
             s = np.abs(lo - hi)
             with np.errstate(divide="ignore", invalid="ignore"):
-                part = np.where(s > 0, np.clip((V - np.minimum(lo, hi)) / s, 0, 1), 1.0)  # mean depth behind the shielded part
+                part = np.where(s > 0, np.clip((V - np.minimum(lo, hi)) / s, 0, 1), 1.0)  # mean depth behind the shaded part
             t[:, a], t[:, b] = np.where(lo > hi, s * (1 - part), 0.0), np.where(hi > lo, s * (1 - part), 0.0)
-        # a face shielded from both sides must not lose more than its shielded part
+
+        def beside(dj, di):  # cut cell next door, or -1
+            m, j, i = np.full(n, -1), cj + dj, ci + di
+            ok = (j >= 0) & (i >= 0) & (j < ny) & (i < nx)
+            m[ok] = self.cut[j[ok], i[ok]]
+            return m
+
+        # a face shaded from both sides must not lose more than its shaded part
         for (dj, di), hi, lo, up, dn in (((0, 1), self.WXH, self.WXL, xh - xl, xl - xh), ((1, 0), self.WYH, self.WYL, yh - yl, yl - yh)):
-            jn, in_ = cj + dj, ci + di
-            ok = (jn < self.cut.shape[0]) & (in_ < self.cut.shape[1])
-            m = np.full(n, -1)
-            m[ok] = self.cut[jn[ok], in_[ok]]
+            m = beside(dj, di)
             both = np.nonzero((m >= 0) & (t[:, hi] > 0))[0]
             both = both[t[m[both], lo] > 0]
-            room = np.minimum(up[both], dn[m[both]])
-            f = np.minimum(1.0, room / (t[both, hi] + t[m[both], lo]))
+            f = np.minimum(1.0, np.minimum(up[both], dn[m[both]]) / (t[both, hi] + t[m[both], lo]))
             t[both, hi] *= f
             t[m[both], lo] *= f
+        # middle of the open part of each face, in cell coordinates; and of the whole wall, including faces
+        # that are closed although the gas of this cell reaches them
+        g = self.phi > 0
+        g00, g10, g01, g11 = g[cj, ci], g[cj, ci + 1], g[cj + 1, ci], g[cj + 1, ci + 1]
+
+        def middle(area, low, high):
+            return np.where(low & ~high, area / 2, np.where(high & ~low, 1 - area / 2, 0.5))
+
+        def corner_part(a, b):
+            hi, lo = np.maximum(a, b), np.minimum(a, b)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return np.where(lo > 0, 1.0, np.where(hi <= 0, 0.0, np.where(lo == 0, 1.0, hi / (hi - lo))))
+
+        f00, f10, f01, f11 = self.phi[cj, ci], self.phi[cj, ci + 1], self.phi[cj + 1, ci], self.phi[cj + 1, ci + 1]
+        own = [corner_part(f00, f01), corner_part(f10, f11), corner_part(f00, f10), corner_part(f01, f11)]
+        mid = [middle(own[0], g00, g01), middle(own[1], g10, g11), middle(own[2], g00, g10), middle(own[3], g01, g11)]
+        place = [(np.zeros(n), mid[0]), (np.ones(n), mid[1]), (mid[2], np.zeros(n)), (mid[3], np.ones(n))]
+        sx, sy, sl = wx * wl, wy * wl, wl.copy()
+        for q, o in enumerate((xl, xh, yl, yh)):
+            shut = np.where(o <= 0, own[q], 0.0)
+            sx, sy, sl = sx + shut * place[q][0], sy + shut * place[q][1], sl + shut
+        wx, wy = np.where(sl > 0, sx / np.maximum(sl, 1e-9), 0.5), np.where(sl > 0, sy / np.maximum(sl, 1e-9), 0.5)
+        # where the solver's face pressures are taken: halfway between the centroids of both cells
+        arm = np.zeros((4, 2, n))
+        for q, ((dj, di), o) in enumerate(zip(((0, -1), (0, 1), (-1, 0), (1, 0)), (xl, xh, yl, yh))):
+            m = beside(dj, di)
+            nxt = [np.where(m >= 0, c[np.maximum(m, 0)], 0.5) + d for c, d in ((cx, di), (cy, dj))]
+            for a, c in enumerate((cx, cy)):
+                arm[q, a] = np.where(m >= 0, (o - t[:, self.WXL + q]) * (0.5 * (c + nxt[a]) - place[q][a]), 0.0)
+        # neighbours for gradients: only those the gas can reach
+        pad = lambda a: np.pad(a, 1)  # noqa: E731
+        ax, ay, jj, ii = pad(self.ax > 0), pad(self.ay > 0), cj + 1, ci + 1
+        L, R, B, T = xl > 0, xh > 0, yl > 0, yh > 0
+        L, R, B, T = L & (ci > 0), R & (ci < nx - 1), B & (cj > 0), T & (cj < ny - 1)
+        reach = [L, R, B, T, (B & ax[jj - 1, ii]) | (L & ay[jj, ii - 1]), (B & ax[jj - 1, ii + 1]) | (R & ay[jj, ii + 1]),
+                 (T & ax[jj + 1, ii]) | (L & ay[jj + 1, ii - 1]), (T & ax[jj + 1, ii + 1]) | (R & ay[jj + 1, ii + 1])]
+        inside = np.pad(~self.solid, 1)
+        t[:, self.NB] = sum((r & inside[jj + dj, ii + di]) * 2.0**q for q, (r, (dj, di)) in enumerate(zip(reach, self.AROUND)))
         rc = np.ones(n) if r0 is None else r0 + cj + 0.5
         if r0 is None:
             Nx, Ny, S, iv = xh - xl, yh - yl, np.zeros(n), 1 / V
             axl, axh = xl, xh
         else:  # areas and volumes of rings
             rl, rh = r0 + cj, r0 + cj + 1.0
-            low = (self.ay[cj, ci] > 0) | (yh == 0)  # which end of a partly open side face is open?
-            side = lambda a: np.where(low, rl + a / 2, rh - a / 2) / rc * a  # noqa: E731
-            axl, axh = side(xl), side(xh)
+            axl, axh = xl * (rl + mid[0]) / rc, xh * (rl + mid[1]) / rc
             Nx, Ny, S = axh - axl, (rh * yh - rl * yl - V) / rc, V / rc
             iv = rc / (V * (rl + cy))
         A = np.hypot(Nx, Ny)
         ux, uy = np.where(A > 1e-9, Nx / np.maximum(A, 1e-9), 1.0), np.where(A > 1e-9, Ny / np.maximum(A, 1e-9), 0.0)
         dist = np.maximum(np.abs((cx - wx) * ux + (cy - wy) * uy), 0.1)
+        along = lambda x, y: y * ux - x * uy  # noqa: E731
+        hx, hy = t[:, self.WXH] > 0, t[:, self.WYH] > 0
+        t[:, self.TW] = along(wx - cx, wy - cy)
+        t[:, self.TX] = along(np.where(hx, 1.0, 0.0) - wx, np.where(hx, mid[1], mid[0]) - wy)
+        t[:, self.TY] = along(np.where(hy, mid[3], mid[2]) - wx, np.where(hy, 1.0, 0.0) - wy)
+        t[:, self.BX], t[:, self.BY] = along(arm[1, 0] - arm[0, 0], arm[1, 1] - arm[0, 1]), along(arm[3, 0] - arm[2, 0], arm[3, 1] - arm[2, 1])
         for col, v in ((self.AXL, axl), (self.AXH, axh), (self.AYL, yl), (self.AYH, yh), (self.IV, iv), (self.NX, Nx), (self.NY, Ny), (self.SRC, S),
-                       (self.UX, ux), (self.UY, uy), (self.FR, np.hypot(xh - xl, yh - yl) / (dist * V))):
+                       (self.UX, ux), (self.UY, uy), (self.FR, np.hypot(xh - xl, yh - yl) / (dist * V)), (self.CX, cx), (self.CY, cy), (self.WX, wx), (self.WY, wy)):
             t[:, col] = v
         self.table = t.astype(np.float32)
 
@@ -175,14 +231,12 @@ class Cells:
 
 
 def _polygons(phi, J, I):
-    """Volume, centroid and middle of the wall for the gas part of the cells (J, I), in cell units."""
+    """Volume, centroid, middle and length of the wall for the gas part of the cells (J, I), in cell units."""
     n = len(J)
-    if n == 0:
-        return np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0)
     P = np.array([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
     f = np.stack([phi[J, I], phi[J, I + 1], phi[J + 1, I + 1], phi[J + 1, I]], 1)
     vx, vy, use = np.zeros((n, 8)), np.zeros((n, 8)), np.zeros((n, 8), bool)
-    mx, my, count = np.zeros(n), np.zeros(n), np.zeros(n)
+    mx, my, count, ends = np.zeros(n), np.zeros(n), np.zeros(n), []
     for k in range(4):
         a, b, m = f[:, k], f[:, (k + 1) % 4], 2 * k
         vx[:, m], vy[:, m], use[:, m] = P[k][0], P[k][1], a > 0
@@ -194,6 +248,7 @@ def _polygons(phi, J, I):
         mx += np.where(cross, vx[:, m + 1], 0.0)
         my += np.where(cross, vy[:, m + 1], 0.0)
         count += cross
+        ends.append((cross, vx[:, m + 1], vy[:, m + 1]))
     # unused corners repeat the one before, so they add nothing to the area
     first = np.argmax(use, 1)
     r = np.arange(n)
@@ -210,5 +265,7 @@ def _polygons(phi, J, I):
         sx += (x + xn) * c / 6
         sy += (y + yn) * c / 6
         x, y = xn, yn
-    a = np.maximum(area, 1e-12)
-    return area, sx / a, sy / a, mx / np.maximum(count, 1), my / np.maximum(count, 1)
+    a, c = np.maximum(area, 1e-12), np.maximum(count, 1)
+    mx, my = mx / c, my / c
+    length = 2 * np.sqrt(sum(np.where(u, (x - mx) ** 2 + (y - my) ** 2, 0.0) for u, x, y in ends) / c)  # exact for two ends
+    return area, sx / a, sy / a, mx, my, length

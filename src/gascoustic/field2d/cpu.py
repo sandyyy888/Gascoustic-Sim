@@ -30,9 +30,17 @@ NG = 3
 PAR = {**FAST, "parallel": True}
 WALL, OPEN, AXIS = 0, 1, 2
 F = np.float32
-ZERO, ONE, TWO, THREE, SIX, HALF, QUARTER, EIGHTH, TWELFTH = F(0), F(1), F(2), F(3), F(6), F(0.5), F(0.25), F(0.125), F(1 / 12)
+ZERO, ONE, TWO, THREE, SIX, HALF, FIFTH, EIGHTH, TWELFTH = F(0), F(1), F(2), F(3), F(6), F(0.5), F(0.2), F(0.125), F(1 / 12)
 TWOTHIRDS, LIM, TINY, TENTH, TEN, THIRD, FLAT0, MILLI = F(2 / 3), F(1.25), F(1e-30), F(0.1), F(10), F(0.33), F(0.75), F(1e-3)
 AXL, IV, WXL, NX, SRC, UX, UY, FR = K.AXL, K.IV, K.WXL, K.NX, K.SRC, K.UX, K.UY, K.FR
+CX, CY, WX, WY, TW, TX, BX, NB = K.CX, K.CY, K.WX, K.WY, K.TW, K.TX, K.BX, K.NB
+AROUND = np.array(K.AROUND, np.int32)
+# Columns of the wall states. Density, velocity, p' and share right at the wall; pressure lever in x and y;
+# what to add to the cell's present density, velocity and p' to get to the wall half a step later; changes of
+# density, velocity and p' along the wall per cell
+LEVER, STEP, SLOPE, WCOLS = 5, 7, 11, 15
+import os  # DEBUG
+DS, DK, DM, DF = [F(x) for x in os.environ.get('DBG', '1,1,1,1').split(',')]
 # rows of the working lines
 E0, FLT, CS, GEO, GM, FX, LS, RS, ROWS = 5, 15, 16, 17, 18, 20, 28, 34, 40
 
@@ -201,13 +209,10 @@ def _line(n, k, w, g, geo):
     return top
 
 
-@nb.njit(**FAST)
-def _wall_flux(q, d, p0, f):
-    """Flux through a wall seen by a sweep in direction d. Only its pressure part survives once both
-    directions are added up, because the gas moves along the wall."""
-    r, u, v, p, y, ke = q[0], q[1 + d], q[2 - d], q[3], q[4], q[5]
-    fm = r * u
-    f[0], f[1], f[2], f[3], f[4], f[5], f[6] = fm, fm * u + p, fm * v, fm * y, p, u * (p0 + p), u * (ke + p0 + p)
+@nb.njit(**INLINE)
+def _state_flux(r, un, ut, p, y, p0, f):
+    fm, ke = r * un, HALF * r * (un * un + ut * ut)
+    f[0], f[1], f[2], f[3], f[4], f[5], f[6] = fm, fm * un + p, fm * ut, fm * y, p, un * (p0 + p), un * (ke + p0 + p)
 
 
 @nb.njit(**FAST)
@@ -242,14 +247,18 @@ def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, h
             right = hi if i0 + n == nx else WALL
             for side in range(2):  # mirror images behind walls, copies beyond open borders
                 bc, first, step = (left, NG, 1) if side == 0 else (right, NG + n - 1, -1)
-                c = cut[j, i0 if side == 0 else i0 + n - 1] if busy[j] else -1
+                e = i0 if side == 0 else i0 + n - 1
+                c = cut[j, e] if busy[j] and 0 < e < nx - 1 else -1  # borders of the field are straight
                 nn, nt = (table[c, UX + d], table[c, UY - d]) if c >= 0 else (ONE, ZERO)
                 for h in range(NG):
                     q, t = first + step * (min(h, n - 1) if bc != OPEN else 0), first - step * (h + 1)
-                    for v in range(5):
-                        w[v, t] = w[v, q]
+                    if c >= 0 and bc != OPEN:  # a slanted wall: the mirror image lies beside this row
+                        _mirror(w, first, t, wall[c], table[c], d, HALF - F(step * (h + 1)))
+                    else:
+                        for v in range(5):
+                            w[v, t] = w[v, q]
                     if bc != OPEN:
-                        un = TWO * (w[1, q] * nn + w[2, q] * nt)
+                        un = TWO * (w[1, t] * nn + w[2, t] * nt)
                         w[1, t] -= un * nn
                         w[2, t] -= un * nt
                     geo[t] = ZERO
@@ -272,6 +281,18 @@ def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, h
                     dn = r0 + s_[0]
                     U[0, j, i0 + q], U[1, j, i0 + q], U[2, j, i0 + q], U[3, j, i0 + q], U[4, j, i0 + q] = s_[0], dn * s_[1], dn * s_[2], s_[3], dn * s_[4]
     speed[tid] = max(speed[tid], top)
+
+
+@nb.njit(**INLINE)
+def _mirror(w, q, t, ws, tc, d, at):
+    """State at the mirror image of the point `at` (cells along the row, from the corner of the cut cell q).
+    Close to a wall the gas changes along the wall but hardly across it."""
+    nn, nt = tc[UX + d], tc[UY - d]
+    s = (HALF - tc[CY - d]) * nn - (at - tc[CX + d]) * nt  # distance along the wall
+    z = ONE if d == 0 else -ONE
+    w[0, t], w[3, t] = w[0, q] + z * s * ws[SLOPE], w[3, q] + z * s * ws[SLOPE + 3]
+    w[1, t], w[2, t] = w[1, q] + z * s * ws[SLOPE + 1 + d], w[2, q] + z * s * ws[SLOPE + 2 - d]
+    w[4, t] = w[4, q]
 
 
 @nb.njit(**FAST)
@@ -345,18 +366,17 @@ def _update_ring(U, j, i0, q0, n, k, r0, p0, g, two, w, rf):
 
 
 @nb.njit(**FAST)
-def _shade(X, f, area, weight, own, fb, d, p0):
-    """Turn the flux at face f into flux times open area, blended with the wall's own flux where the wall
-    shades the face."""
-    if weight > ZERO:
-        _wall_flux(own, d, p0, fb)
-        for v in range(7):
-            if v != 4:
-                X[v, f] = area * X[v, f] + weight * (fb[v] - X[v, f])
+def _wall_flux(w, f, ws, tc, d, shift, r0, p0, q, fb):
+    """Flux of the gas at the wall of the cut cell in column f, `shift` cells along the wall from its middle.
+    What passes "through" a slanted wall in one sweep comes back in the other one, because the gas moves
+    along the wall. The pressure answers to the velocity of this very moment."""
+    un = (w[1, f] + ws[STEP + 1 + d]) * tc[UX + d] + (w[2, f] + ws[STEP + 2 - d]) * tc[UY - d]
+    p = _reflected(w[3, f] + ws[STEP + 3], (r0 + w[0, f]) * w[CS, f] * un, p0, q)
+    if shift == ZERO:
+        _state_flux(ws[0], ws[1 + d], ws[2 - d], ws[3], ws[4], p0, fb)
+        fb[1] += p - ws[3]
     else:
-        for v in range(7):
-            if v != 4:
-                X[v, f] *= area
+        _state_flux(ws[0] + shift * ws[SLOPE], ws[1 + d] + shift * ws[SLOPE + 1 + d], ws[2 - d] + shift * ws[SLOPE + 2 - d], p + shift * ws[SLOPE + 3], ws[4], p0, fb)
 
 
 @nb.njit(**FAST)
@@ -364,27 +384,32 @@ def _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w,
     """A run that contains cut cells."""
     X = w[FX:FX + 7]
     lo, hi, wl, wh = AXL + 2 * d, AXL + 1 + 2 * d, WXL + 2 * d, WXL + 1 + 2 * d
-    for q in range(n):
+    x = np.empty(7, F)
+    for q in range(n):  # flux times open area; where a wall shades the face, blended with the shaded cell's own
         c = cut[j, i0 + q]
         if c < 0:
             continue
         f = NG + q
         before, after = cut[j, i0 + q - 1] if q > 0 else -1, cut[j, i0 + q + 1] if q < n - 1 else -1
-        if before < 0:
-            _shade(X, f, table[c, lo], table[c, wl], wall[c], fb, d, p0)
-        if after >= 0 and table[after, wl] > ZERO and table[c, wh] > ZERO:  # shaded from both sides
-            x = np.empty(7, F)
+        for side in range(2):
+            if side == 0 and before >= 0:
+                continue  # done with the cell before
+            h = f + side
             for v in range(7):
-                x[v] = X[v, f + 1]
-            _shade(X, f + 1, table[c, hi], table[c, wh], wall[c], fb, d, p0)
-            _wall_flux(wall[after], d, p0, fb)
-            for v in range(7):
+                x[v] = X[v, h]
                 if v != 4:
-                    X[v, f + 1] += table[after, wl] * (fb[v] - x[v])
-        elif after >= 0 and table[after, wl] > ZERO:
-            _shade(X, f + 1, table[c, hi], table[after, wl], wall[after], fb, d, p0)
-        else:
-            _shade(X, f + 1, table[c, hi], table[c, wh], wall[c], fb, d, p0)
+                    X[v, h] *= table[c, hi if side else lo]
+            z = table[c, wh if side else wl]
+            if z > ZERO:
+                _wall_flux(w, f, wall[c], table[c], d, table[c, TX + d], r0, p0, g[G.Q0], fb)
+                for v in range(7):
+                    if v != 4:
+                        X[v, h] += z * (fb[v] - x[v])
+            if side == 1 and after >= 0 and table[after, wl] > ZERO:
+                _wall_flux(w, f + 1, wall[after], table[after], d, table[after, TX + d], r0, p0, g[G.Q0], fb)
+                for v in range(7):
+                    if v != 4:
+                        X[v, h] += table[after, wl] * (fb[v] - x[v])
     q = 0
     while q < n:
         c = cut[j, i0 + q]
@@ -403,9 +428,10 @@ def _update_cut(U, cut, table, wall, j, i0, n, d, k, r0, p0, g, two, rf, axi, w,
             rc = HALF * (rf[i] + rf[i + 1])
             ra, rb = rf[i] / rc, rf[i + 1] / rc
         kv, nw = k * table[c, IV], table[c, NX + d]
-        _wall_flux(wall[c], d, p0, fb)
+        _wall_flux(w, f, wall[c], table[c], d, ZERO, r0, p0, g[G.Q0], fb)
         for v in range(7):
             fb[v] = rb * X[v, f + 1] - ra * X[v, f] - nw * fb[v]
+        fb[1] -= wall[c, LEVER + d]
         if axi:
             fb[1] -= table[c, SRC] * w[3, f]
         ro = r0 + U[0, j, i]
@@ -426,24 +452,65 @@ def sweep(U, kind, stop, cut, busy, table, wall, src, d, k, g, lo, hi, rf, axi, 
         _sweep_rows(U, kind, stop, cut, busy, table, wall, src, ny * t // nt, ny * (t + 1) // nt, d, k, g, lo, hi, rf, axi, work, speed, t)
 
 
+@nb.njit(**INLINE)
+def _reflected(p, z, p0, q):
+    """Pressure at a wall that gas approaches with z = rho c u_n < 0 (or leaves, z > 0)."""
+    return p - z * sqrt(ONE - q * z / (p0 + p)) if z < ZERO else max(p - z, FIFTH * (p0 + p) - p0)
+
+
 @nb.njit(**PAR)
-def wall_states(U, at, table, g, wall):
-    """Gas state right at the wall of every cut cell: moving along it, with the pressure of a reflection."""
+def wall_states(U, at, cut, table, g, k, wall):
+    """For every cut cell: how the gas changes along the wall (from the neighbours), then its state right at
+    the wall and at the shaded faces half a step later. At the wall it moves along the wall, so what one
+    sweep pushes through is exactly what the other one takes back."""
     p0, r0, q = g[G.P0], g[G.RHO0], g[G.Q0]
     two = g[G.TWO] > ZERO
     for c in nb.prange(len(at)):
-        j, i = at[c, 0], at[c, 1]
+        j, i, t, ws = at[c, 0], at[c, 1], table[c], wall[c]
         r = r0 + U[0, j, i]
         u, v, p, y = U[1, j, i] / r, U[2, j, i] / r, U[3, j, i], U[4, j, i] / r
+        nx, ny = t[UX], t[UY]
+        s0 = s1 = s2 = s3 = lo = hi = ZERO
+        ss = TINY
+        bits = int(t[NB])
+        for e in range(8):
+            if not (bits >> e) & 1:
+                continue
+            a, b = j + AROUND[e, 0], i + AROUND[e, 1]
+            m = cut[a, b]
+            dx = F(AROUND[e, 1]) + (table[m, CX] if m >= 0 else HALF) - t[CX]
+            dy = F(AROUND[e, 0]) + (table[m, CY] if m >= 0 else HALF) - t[CY]
+            s = dy * nx - dx * ny
+            z = s / max(dx * dx + dy * dy, F(0.05))
+            rn = r0 + U[0, a, b]
+            dp = U[3, a, b] - p
+            s0 += z * (rn - r)
+            s1 += z * (U[1, a, b] / rn - u)
+            s2 += z * (U[2, a, b] / rn - v)
+            s3 += z * dp
+            ss += z * s
+            lo, hi = min(lo, dp), max(hi, dp)
+        # close to a shock the slopes fade out
+        f = max(ZERO, ONE - TWO * max((hi - lo) / (p0 + p + lo) - FIFTH, ZERO)) / ss
+        s0, s1, s2, s3 = f * s0, f * s1, f * s2, f * s3
         th = (p0 + p) / r
         c2 = (ONE + _gm1(th, y, g, two)) * th
-        nx, ny = table[c, UX], table[c, UY]
-        un = u * nx + v * ny
-        z = r * sqrt(c2) * un  # < 0: running into the wall
-        pw = p - z * sqrt(ONE - q * z / (p0 + p)) if z < ZERO else max(p - z, F(0.2) * (p0 + p) - p0)
-        rw = max(r + (pw - p) / c2, F(0.3) * r)
-        u, v = u - un * nx, v - un * ny
-        wall[c, 0], wall[c, 1], wall[c, 2], wall[c, 3], wall[c, 4], wall[c, 5] = rw, u, v, pw, y, HALF * rw * (u * u + v * v)
+        ut, st = v * nx - u * ny, s2 * nx - s1 * ny  # velocity along the wall and its slope
+        hk = HALF * k
+        r1 = r - hk * (ut * s0 + r * st)  # half a step later
+        u1 = u - hk * (ut * s1 - ny * s3 / r)
+        v1 = v - hk * (ut * s2 + nx * s3 / r)
+        p1 = p - hk * (ut * s3 + r * c2 * st)
+        d = t[TW]
+        rw, uw, vw, pw = r + DS * (r1 - r) + d * DF * s0, u + DS * (u1 - u) + d * DF * s1, v + DS * (v1 - v) + d * DF * s2, p + DS * (p1 - p) + d * DF * s3
+        if rw < HALF * r or rw > TWO * r or p0 + pw < HALF * (p0 + p) or p0 + pw > TWO * (p0 + p):
+            rw, uw, vw, pw = r, u, v, p
+        ws[STEP], ws[STEP + 1], ws[STEP + 2], ws[STEP + 3] = rw - r, uw - u, vw - v, pw - p
+        un = uw * nx + vw * ny
+        ps = _reflected(pw, rw * sqrt(c2) * un, p0, q)
+        ws[0], ws[1], ws[2], ws[3], ws[4] = max(rw + (ps - pw) / c2, F(0.3) * rw), uw - un * nx, vw - un * ny, ps, y
+        ws[LEVER], ws[LEVER + 1] = DK * s3 * t[BX], DK * s3 * t[BX + 1]
+        ws[SLOPE], ws[SLOPE + 1], ws[SLOPE + 2], ws[SLOPE + 3] = DM * s0, DM * s1, DM * s2, DM * s3
 
 
 @nb.njit(**PAR)
@@ -503,7 +570,7 @@ class CpuBackend:
         """Take over the walls and sources of the simulation (s.mask, s.cells)."""
         s, c = self.s, self.s.cells
         self.at, self.table = c.at, c.table if len(c.table) else np.zeros((1, K.COLUMNS), F)
-        self.wall = np.zeros((len(self.table), 6), F)
+        self.wall = np.zeros((len(self.table), WCOLS), F)
         cut = np.where(s.mask >= 2, -1, c.cut).astype(np.int32)
         sx, sy = np.ones((s.ny, s.nx), np.uint8), np.ones((s.ny, s.nx), np.uint8)
         sx[:, :-1], sy[:-1] = c.ax[:, 1:-1] <= 0, c.ay[1:-1] <= 0
@@ -535,7 +602,7 @@ class CpuBackend:
             src = np.ascontiguousarray(src, F).reshape(-1, 5)
             flipped = src[:, [0, 2, 1, 3, 4]]
             if len(self.at):
-                wall_states(self.U, self.at, self.table, g, self.wall)
+                wall_states(self.U, self.at, self.cut[0], self.table, g, k, self.wall)
             for d in ((1, 0) if self.flip else (0, 1)):
                 if d == 0:
                     sweep(self.U, self.kind[0], self.stop[0], self.cut[0], self.busy[0], self.table, self.wall, src, 0, k, g, s.bc[0], s.bc[1], self.rf, False, self.work, sp)
