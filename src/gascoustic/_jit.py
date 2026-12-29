@@ -52,6 +52,8 @@ FIRST_RUN = _select_cache()  # True when the kernels still have to be compiled
 # the model. Those atomic counts cost more than half of the time spent in small functions.
 FAST = {"fastmath": True, "error_model": "numpy", "nogil": True, "cache": True, "_nrt": False}
 INLINE = {"fastmath": True, "error_model": "numpy", "nogil": True, "forceinline": True, "_nrt": False}
+ALLOC = {k: v for k, v in FAST.items() if k != "_nrt"}  # for kernels that do need memory of their own (2D)
+ALLOC_INLINE = {k: v for k, v in INLINE.items() if k != "_nrt"}
 # For checks that must see NaN. The flag has to be spelled out: Numba lets a function without it
 # inherit "fastmath" from whichever caller happens to compile it first.
 STRICT = {"fastmath": False, "error_model": "numpy", "nogil": True, "cache": True}

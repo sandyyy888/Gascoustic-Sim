@@ -22,7 +22,7 @@ from math import sqrt
 import numba as nb
 import numpy as np
 
-from .._jit import FAST, INLINE, STRICT
+from .._jit import ALLOC as FAST, ALLOC_INLINE as INLINE, STRICT
 from . import gases as G
 from .geometry import Cells as K
 
