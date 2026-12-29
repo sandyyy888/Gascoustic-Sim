@@ -26,7 +26,7 @@ export const MAPS = {
   s: ramp([REST, '#6d777c', '#9aa5a9', '#cdd5d7', '#ffffff']),
 };
 
-export function scaleFor(kind, lo, hi) {
+export function scaleFor(kind, lo, hi, given = '') { // `given`: the unit the server names, for quantities without a rule here
   const m = Math.max(Math.abs(lo), Math.abs(hi));
   switch (kind) {
     case 'pressure': case 'total_pressure': return m >= 6e5 ? { k: 1e-5, o: 0, unit: 'bar' } : { k: 1e-3, o: 0, unit: 'kPa' };
@@ -37,7 +37,7 @@ export function scaleFor(kind, lo, hi) {
     case 'mass_flow': return { k: 1e3, o: 0, unit: 'g/s' };
     case 'gas1': case 'gas2': return { k: 100, o: 0, unit: '%' };
     case 'reynolds': return m >= 1e4 ? { k: 1e-3, o: 0, unit: 'thousand' } : { k: 1, o: 0, unit: '' };
-    default: return { k: 1, o: 0, unit: '' };
+    default: return given === 'Pa' ? scaleFor('sound', lo, hi) : given === 'K' ? scaleFor('temperature', lo, hi) : given === 'W' ? (m >= 1000 ? { k: 1e-3, o: 0, unit: 'kW' } : { k: 1, o: 0, unit: 'W' }) : given === 'm' ? { k: 1e3, o: 0, unit: 'mm' } : given === 'm2' || given === 'm²' ? { k: 1e6, o: 0, unit: 'mm²' } : given === 'm3' || given === 'm³' ? { k: 1e6, o: 0, unit: 'cm³' } : given === 'kg/s' ? { k: 1e3, o: 0, unit: 'g/s' } : { k: 1, o: 0, unit: given || '' };
   }
 }
 export const QUANTITY = {

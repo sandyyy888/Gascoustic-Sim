@@ -231,7 +231,7 @@ const cap = (s) => s[0].toUpperCase() + s.slice(1);
 export function boreAt(doc, id, port) {
   const p = doc.model.parts[id]; if (!p) return null; const v = (k) => doc.value(id, k);
   switch (p.type) {
-    case 'valve': return Math.sqrt(v('count') || 1) * (v('diameter') || 0.033) * 0.86;
+    case 'valve': return v('port_diameter') || Math.sqrt(v('count') || 1) * (v('diameter') || 0.033) * 0.86;
     case 'throttle': case 'flap': case 'relief_valve': case 'carburettor': case 'x_pipe': case 'quarter_wave': return port === 'sense' ? 0.006 : p.type === 'quarter_wave' ? null : v('diameter');
     case 'absorber': return v('core'); case 'chamber_muffler': return v('tube'); case 'compressor': return port === 'in' ? v('inducer') * 1.15 : v('wheel') * 0.8; case 'turbine': return port === 'in' ? 0.042 : v('wheel') * 1.15;
     case 'piston_port': case 'rotary_valve': case 'reed_valve': return p.type === 'piston_port' ? (v('width') || 0.045) * 0.8 : Math.sqrt((4 * (v('area') || 9e-4)) / Math.PI); case 'rotor': return Math.sqrt((4 * v(`${port}_area`)) / Math.PI);

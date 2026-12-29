@@ -319,8 +319,8 @@ export class ScopeEngine {
     return { i0: first, n: w };
   }
 
-  axis(r, quantity, lo, hi, now, rows) { // limits in shown units; they move in steps, so that the grid stands still
-    const S = scaleFor(quantity, lo, hi), min = (FLOOR[quantity] ?? 1e-6) * S.k; let a = lo * S.k + S.o, b = hi * S.k + S.o; const x = r.axis;
+  axis(r, quantity, given, lo, hi, now, rows) { // limits in shown units; they move in steps, so that the grid stands still
+    const S = scaleFor(quantity, lo, hi, given), min = (FLOOR[quantity] ?? 1e-6) * S.k; let a = lo * S.k + S.o, b = hi * S.k + S.o; const x = r.axis;
     if (r.fixed) { if (x) return false; [a, b] = r.fixed; const st = niceStep((b - a) / rows), T = []; for (let k = Math.ceil(a / st - 1e-9); k * st <= b + 1e-9 * st; k++) T.push(k * st); r.axis = { a, b, ticks: T, ...S }; return true; }
     if (b - a < min) { const m = (a + b) / 2; a = m - min / 2; b = m + min / 2; }
     if (x && x.unit === S.unit && a >= x.a && b <= x.b) { if (b - a > 0.42 * (x.b - x.a)) r.small = now; if (now - r.small < 1500) return false; }
@@ -337,15 +337,15 @@ export class ScopeEngine {
     // samples inside the zoomed part: by number when time runs along the axis, by angle in an engine
     const cut = crank ? 0 : Math.floor(za * len), j0 = i0 + cut, many = crank ? n : Math.max(2, Math.min(n - cut, Math.ceil(wide * len) + 1)), g0 = za * this.period, g1 = zb * this.period, part = crank && wide < 1;
     const far = !crank && many > 6 * W, ang = crank ? this.ang : null, A = this.ang.a, M = this.ang.mask; if (crank) p.sync(this.ang, this.count);
-    const range = this.rows.map(() => [Infinity, -Infinity, null]);
+    const range = this.rows.map(() => [Infinity, -Infinity, null, null]);
     for (const s of this.strips) {
       const ring = this.rings[this.order.indexOf(s.id)]; s.now = null; s.ring = ring; if (!ring) continue;
       const { a, mask } = ring, R = range[s.row]; let lo = Infinity, hi = -Infinity, sum = 0, m = 0;
       for (let i = j0; i <= j0 + many && i < this.count; i++) { if (part) { const q = A[i & M]; if (q < g0 || q > g1) continue; } const y = a[i & mask]; if (y === y) { if (y < lo) lo = y; if (y > hi) hi = y; sum += y; m++; } }
       if (!m) continue;
-      s.now = [lo, hi, sum / m, a[(i0 + n) & mask]]; if (lo < R[0]) R[0] = lo; if (hi > R[1]) R[1] = hi; R[2] ??= s.quantity;
+      s.now = [lo, hi, sum / m, a[(i0 + n) & mask]]; if (lo < R[0]) R[0] = lo; if (hi > R[1]) R[1] = hi; R[2] ??= s.quantity; R[3] ??= s.unit;
     }
-    this.rows.forEach((r, k) => { const [lo, hi, q] = range[k]; if (q && l.rows[k] && this.axis(r, q, lo, hi, now, l.rows[k].h > 72 ? 4 : 2)) { changed = true; this.edit++; } });
+    this.rows.forEach((r, k) => { const [lo, hi, q, unit] = range[k]; if (q && l.rows[k] && this.axis(r, q, unit, lo, hi, now, l.rows[k].h > 72 ? 4 : 2)) { changed = true; this.edit++; } });
     const todo = [];
     for (const s of this.strips) {
       const row = l.rows[s.row], x = this.rows[s.row]?.axis; if (!s.now || !row || !x || row.y + row.h < 0 || row.y > l.h) continue; // no data, or scrolled out of sight

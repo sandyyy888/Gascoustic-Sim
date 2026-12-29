@@ -146,7 +146,8 @@ class Mock:
             n = max(3, round(L / 0.03))
             d = si(q.get("diameter"), "length", 0.05)
             d1 = si(q.get("diameter_end"), "length", d)
-            self.pipes[k] = {"start": pos, "n": n, "d": np.linspace(d, d1, 9).round(5).tolist(), "length": L, "channels": 1}
+            cut = n // 2 if k == "duct0" else n  # one pipe in two stretches, as with a branch
+            self.pipes[k] = {"start": pos, "n": n, "cells": [[pos, cut], [pos + cut, n - cut]] if cut < n else [[pos, n]], "d": np.linspace(d, d1, 9).round(5).tolist(), "length": L, "channels": 1}
             pos += n
         for k, p in m.get("parts", {}).items():
             t, b = p.get("type"), {}
@@ -159,7 +160,7 @@ class Mock:
             if t == "rotor":
                 b.update(cyl=0, period=1080, phase=si(p.get("fires_at"), "angle", 0), rotor=0, ratio=1, nodes=[b["node"]] * 3, e=0.015, r=0.105)
             if t in ("valve", "relief_valve", "reed_valve", "throttle", "flap"):
-                b.update(valve=len(self.valves), lift=0.0095)
+                b.update(valve=len(self.valves), lift=0.0095, area=8.2e-4)
                 self.valves.append(k)
             if t in ("compressor", "turbine", "blower"):
                 b.update(rotor=1, ratio=1)
@@ -268,6 +269,7 @@ class Mock:
                 V[:, i] = np.where((z > 0) & (z < 1), np.sin(np.pi * np.clip(z, 0, 1)) ** 1.6, 0)
             else:
                 V[:, i] = self.ctl["throttle"] if p["type"] == "throttle" else 0.3
+            V[:, i] *= 8.2e-4  # the open area in m2
         R = np.stack([ang, (ang * 23.7) % 360], 1).astype("<f4")
         self.table = {}  # one cycle of every probe, for the stream
         for p in self.model.get("probes", []):
@@ -338,7 +340,9 @@ class Mock:
         return {"type": "bound", "pipes": self.pipes, "parts": self.parts, "nodes": self.nodes, "valves": self.valves, "rotors": self.rotors}
 
     def probes(self):
-        return {"type": "probes", "items": [{"unit": "Pa", "node": None, "pipe": None, "part": None, "x": 0, "label": p["id"], **p} for p in self.model.get("probes", [])]}
+        unit = {"temperature": "K", "velocity": "m/s", "mach": "", "mass_flow": "kg/s", "speed": "rpm", "torque": "Nm"}
+        return {"type": "probes", "items": [{"id": p["id"], "quantity": p["quantity"], "label": p.get("label", p["id"]), "unit": unit.get(p["quantity"], "Pa"),
+                                             "at": {"pipe": p["pipe"], "x": si(p.get("x"), "length", 0)} if p.get("pipe") else {"part": p.get("part")}} for p in self.model.get("probes", [])]}
 
 
 async def websocket(request):

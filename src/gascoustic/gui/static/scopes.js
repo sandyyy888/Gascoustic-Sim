@@ -42,16 +42,16 @@ export class Scopes {
   name(q) { return (q === 'gas1' || q === 'gas2') && this.gases ? `Share of ${this.gases[q === 'gas1' ? 1 : 2] || 'gas'}` : QUANTITY[q] || q; }
 
   // --- rows: one graph each, or several probes in one graph --------------------------------------------------
-  family(q) { return scaleFor(q, 0, 1).unit || q; } // only what has the same unit may share an axis
+  family(p) { return scaleFor(p.quantity, 0, 1, p.unit).unit || p.quantity; } // only what has the same unit may share an axis
   setProbes(items, quantities, listen, regroup) {
-    this.items = items; this.quantities = quantities; const lead = (id) => { const w = this.with[id], a = items.find((p) => p.id === id), b = items.find((p) => p.id === w); return b && w !== id && !this.with[w] && this.family(a.quantity) === this.family(b.quantity) ? w : id; };
+    this.items = items; this.quantities = quantities; const lead = (id) => { const w = this.with[id], a = items.find((p) => p.id === id), b = items.find((p) => p.id === w); return b && w !== id && !this.with[w] && this.family(a) === this.family(b) ? w : id; };
     this.graphs = items.filter((p) => lead(p.id) === p.id).map((p) => items.filter((q) => lead(q.id) === p.id));
     if (!items.length) this.list.replaceChildren(el('p', { className: 'empty', textContent: 'No probes yet. Choose the Probe tool above and click a pipe, a cylinder or a box to measure there.' }));
     this.rows = []; const strips = this.graphs.map((G, row) => {
       const track = el('div', { className: 'track' }), who = el('div', { className: 'who' }); track.setAttribute('role', 'img'); track.setAttribute('aria-label', `${G.map((p) => `${this.name(p.quantity)} at ${p.label}`).join(', ')}, live`);
       G.forEach((p, j) => {
         const i = items.indexOf(p), colour = i < 8 ? PROBE_LIGHT[i] : INK2, chip = el('span', { className: 'chip', textContent: i + 1 }); chip.style.background = colour; chip.style.color = i < 8 ? chipInk(i) : '#fff';
-        const sel = el('select', { title: 'What this probe measures' }); sel.setAttribute('aria-label', `Quantity of ${p.label}`); for (const q of new Set([...quantities, p.quantity])) sel.append(el('option', { value: q, textContent: this.name(q), selected: q === p.quantity })); sel.onchange = () => this.on.quantity(p.id, sel.value);
+        const sel = el('select', { title: 'What this probe measures' }); sel.setAttribute('aria-label', `Quantity of ${p.label}`); const names = p.choices ? new Map(p.choices) : new Map(quantities.map((q) => [q, this.name(q)])); if (!names.has(p.quantity)) names.set(p.quantity, this.name(p.quantity)); for (const [q, t] of names) sel.append(el('option', { value: q, textContent: t, selected: q === p.quantity })); sel.onchange = () => this.on.quantity(p.id, sel.value);
         const ear = el('button', { textContent: 'Listen', title: 'Hear this signal' }), more = el('button', { textContent: '⋯', className: 'x', title: 'More' }); more.setAttribute('aria-label', `More for ${p.label}`); more.setAttribute('aria-haspopup', 'menu'); ear.onclick = () => this.on.listen(p.id); more.onclick = () => this.on.more(more, p, this.others(p));
         const n = [cell('n'), cell('n'), cell('n')], unit = cell('u'), at = cell('at'); at.style.top = `${4 + 18 * j}px`; if (G.length > 1) at.style.color = colour; track.append(at);
         who.append(el('div', { className: 'one' }, el('div', { className: 'name' }, chip, el('span', { textContent: p.label })), el('div', { className: 'pick' }, sel, el('span', { className: 'tools' }, ear, more)), el('div', { className: 'nums' }, el('small', { textContent: 'min' }), n[0], el('small', { textContent: 'mean' }), n[1], el('small', { textContent: 'max' }), n[2], unit)));
@@ -60,9 +60,9 @@ export class Scopes {
     });
     if (items.length) this.list.replaceChildren(...strips); this.strips = strips;
     this.root.replaceChildren(this.stage, this.list, ...(items.length ? [this.axisRow] : [])); this.axes = []; this.setListen(listen);
-    this.tell({ regroup: !!regroup, strips: items.map((p, i) => ({ id: p.id, quantity: p.quantity, colour: this.rows[i].colour, row: this.rows[i].graph })) }); this.layout();
+    this.tell({ regroup: !!regroup, strips: items.map((p, i) => ({ id: p.id, quantity: p.quantity, unit: p.unit, colour: this.rows[i].colour, row: this.rows[i].graph })) }); this.layout();
   }
-  others(p) { const g = this.rows[this.items.indexOf(p)].graph; return { alone: this.graphs[g].length < 2, list: this.graphs.filter((G, i) => i !== g && this.family(G[0].quantity) === this.family(p.quantity)).map((G) => ({ id: G[0].id, label: `${G.map((q) => this.items.indexOf(q) + 1).join(', ')}: ${G[0].label}` })) }; }
+  others(p) { const g = this.rows[this.items.indexOf(p)].graph; return { alone: this.graphs[g].length < 2, list: this.graphs.filter((G, i) => i !== g && this.family(G[0]) === this.family(p)).map((G) => ({ id: G[0].id, label: `${G.map((q) => this.items.indexOf(q) + 1).join(', ')}: ${G[0].label}` })) }; }
   join(id, other) { for (const k of Object.keys(this.with)) if (this.with[k] === id) delete this.with[k]; if (other) this.with[id] = other; else { delete this.with[id]; } this.setProbes(this.items, this.quantities, this.listen, true); }
   setListen(l) { this.listen = l; for (const r of this.rows) r.ear.setAttribute('aria-pressed', String(l?.[0] === 'probe' && l[1] === r.p.id)); const i = this.items.findIndex((q) => q.id === l?.[1]); this.tell({ source: `${l}`, trigger: Math.max(i, 0), specColour: l?.[0] === 'probe' && i >= 0 ? PROBE_LIGHT[i] || INK2 : INK }); }
   clear() { this.axes = []; this.rows.forEach((r) => { r.n.forEach((c) => put(c, '')); put(r.unit, ''); }); this.fire.hidden = true; this.tell({ clear: true }); this.drawGrid(); }

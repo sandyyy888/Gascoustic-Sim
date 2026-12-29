@@ -7,7 +7,11 @@ export const VIEWS = [['p', 'Pressure'], ['T', 'Temperature'], ['u', 'Velocity']
 
 export class LiveData {
   constructor(doc) { Object.assign(this, { doc, cap: null, bound: null, by: 'p', phase: 0, range: {}, ambient: { p: 101325, T: 298.15 }, gases: [], shown: true }); }
-  bind(b) { this.bound = b; this.cap = null; this.spots = null; }
+  bind(b) {
+    this.bound = b; this.cap = null; this.spots = null; let top = 0; // a pipe with branches lies in several stretches, in order along the pipe
+    for (const q of Object.values(b.pipes || {})) { q.index = (q.cells?.length ? q.cells : [[q.start, q.n]]).flatMap(([s, n]) => Array.from({ length: n }, (_, i) => s + i)); q.n = q.index.length; for (const i of q.index) if (i >= top) top = i + 1; }
+    this.needed = top;
+  }
   clear() { this.cap = null; this.bound = null; this.range = {}; }
 
   capture(h, buf, o) { // binary message 2, see gui/live.py
@@ -15,14 +19,13 @@ export class LiveData {
     h.nq = nq; h.nn = nn; h.data = new Uint16Array(buf, o, n); o += 2 * n; o += (n % 4 ? 4 - (n % 4) : 0) * 2;
     const f = (k) => { const a = new Float32Array(buf, o, k); o += a.byteLength; return a; };
     h.nodeData = f(h.snaps * nn * h.nodes); h.lifts = h.valves ? f(h.snaps * h.valves) : null; h.angles = h.rotors ? f(h.snaps * h.rotors) : null;
-    if (this.bound && h.cells < this.cells()) return; // belongs to the model before the last change
+    if (this.bound && h.cells < this.needed) return; // belongs to the model before the last change
     this.cap = h; this.adapt(); return h;
   }
-  cells() { let m = 0; for (const b of Object.values(this.bound?.pipes || {})) m = Math.max(m, b.start + b.n); return m; }
 
   adapt() { // ranges of the colours glide, so that they do not flicker
     const c = this.cap, p0 = this.ambient.p, P = [], T = [], U = [], K = [];
-    for (const b of Object.values(this.bound?.pipes || {})) for (let i = b.start; i < b.start + b.n; i += 3) for (let k = 0; k < c.snaps; k += 7) { P.push(Math.abs(this.raw(0, i, k) - p0)); T.push(this.raw(1, i, k)); U.push(Math.abs(this.raw(2, i, k))); if (c.nq > 4) K.push(this.raw(4, i, k)); }
+    for (const b of Object.values(this.bound?.pipes || {})) for (let j = 0; j < b.n; j += 3) for (let k = 0; k < c.snaps; k += 7) { const i = b.index[j]; P.push(Math.abs(this.raw(0, i, k) - p0)); T.push(this.raw(1, i, k)); U.push(Math.abs(this.raw(2, i, k))); if (c.nq > 4) K.push(this.raw(4, i, k)); }
     const pct = (a, f, none) => (a.length ? a.sort((x, y) => x - y)[Math.floor(f * (a.length - 1))] : none); let swing = 0; for (let k = 0; k < c.snaps; k += 3) for (let n = 0; n < c.nodes; n++) swing = Math.max(swing, Math.min(Math.abs(c.nodeData[k * c.nn * c.nodes + n] - p0), 3e5));
     const mix = (o, n) => (o == null ? n : o + (n - o) * 0.35), R = this.range, lo = Math.min(this.ambient.T, 293);
     this.range = { p: mix(R.p, Math.max(P.length ? pct(P, 0.97) * 1.15 : swing, 0.02)), u: mix(R.u, Math.max(pct(U, 0.97, 0) * 1.1, 0.01)), T: [lo, mix(R.T?.[1], Math.max(pct(T, 0.98, 0), this.ambient.T + 25))], k: mix(R.k, Math.max(pct(K, 0.97, 0) * 1.1, 0.01)) };
@@ -44,7 +47,7 @@ export class LiveData {
   }
   get ready() { return !!(this.now && this.bound && this.shown); }
   pipe(id) { return this.ready ? this.bound.pipes?.[id] || null : null; }
-  pipeColour(b, f) { const q = Q[this.by]; if (q >= this.cap.nq) return null; const u = f * b.n - 0.5, i = Math.max(0, Math.min(b.n - 1, Math.floor(u))), j = Math.min(b.n - 1, i + 1), t = Math.max(0, Math.min(1, u - i)); return this.colour(this.cell(q, b.start + i) * (1 - t) + this.cell(q, b.start + j) * t); }
+  pipeColour(b, f) { const q = Q[this.by]; if (q >= this.cap.nq) return null; const u = f * b.n - 0.5, i = Math.max(0, Math.min(b.n - 1, Math.floor(u))), j = Math.min(b.n - 1, i + 1), t = Math.max(0, Math.min(1, u - i)); const at = (k) => (b.index ? b.index[k] : b.start + k); return this.colour(this.cell(q, at(i)) * (1 - t) + this.cell(q, at(j)) * t); }
   nodeColour(n, chamber) { const by = this.by === 'u' || this.by === 'k' ? 'p' : this.by, q = { p: 0, T: 1, y: 2 }[by]; return n == null || n >= this.cap.nodes ? null : this.colour(this.node(q, n), chamber, by); }
 
   // The view of one part, as `context()` in symbols.js wants it.
@@ -71,13 +74,13 @@ export class LiveData {
     const b = this.ready ? this.bound.parts?.[id] : null; if (!b) return {}; const out = {};
     if (b.rotor != null) { const a = this.angle(b.rotor); if (a != null) out.angle = (a * (b.ratio || 1)) % 2160; }
     if (b.period != null && this.cap.engine) { const th = (((this.angle(b.rotor || 0) - (b.phase || 0)) % b.period) + b.period) % b.period; out.angle = th; if (b.r) { const a = (th * Math.PI) / 180, r = b.r, l = b.l; out.piston = (r + l - r * Math.cos(a) - Math.sqrt(Math.max(l * l - (r * Math.sin(a)) ** 2, 0))) / (2 * r); } }
-    const v = this.lift(b.valve); if (v != null) out.lift = v; return out;
+    const v = this.lift(b.valve); if (v != null) out.lift = Math.max(0, Math.min(1, v / (b.area || 1))); return out; // captures hold the open area
   }
 
   // --- numbers under the pointer ---------------------------------------------------------------------------------
   read(id, f) { // f: share of the length for pipes
     if (!this.ready) return null; const b = this.bound.pipes?.[id], n = this.bound.parts?.[id]?.node;
-    if (b) { const i = b.start + Math.max(0, Math.min(b.n - 1, Math.floor(f * b.n))); return { p: this.cell(0, i), T: this.cell(1, i), u: this.cell(2, i) }; }
+    if (b?.n) { const i = b.index[Math.max(0, Math.min(b.n - 1, Math.floor(f * b.n)))]; return { p: this.cell(0, i), T: this.cell(1, i), u: this.cell(2, i) }; }
     return n != null && n < this.cap.nodes ? { p: this.node(0, n), T: this.node(1, n), V: this.node(3, n) } : null;
   }
   legend(canvas) {

@@ -192,7 +192,7 @@ export class Bench {
     }
     const all = [...this.order()].reverse(); let best = null;
     const cand = this.tool === 'connect' ? all : all.filter((id) => { const b = box(this.doc.type(id), m.parts[id]), o = 11 / k; return x > b[0] - o && x < b[2] + o && y > b[1] - o && y < b[3] + o; });
-    for (const id of cand) for (const q of this.doc.type(id).ports) { if (q.strip) continue; const [px, py] = toWorld(m.parts[id], q.at[0], q.at[1]), d = Math.hypot(px - x, py - y); if (d < 9 / k && (!best || d < best.d)) best = { type: 'port', id, port: q.id, d, t: null, x: px, y: py }; }
+    for (const id of cand) for (const q of this.doc.type(id).ports) { if (q.strip) continue; const [px, py] = toWorld(m.parts[id], q.at[0], q.at[1]), d = Math.hypot(px - x, py - y), b = box(this.doc.type(id), m.parts[id]), inside = x > b[0] && x < b[2] && y > b[1] && y < b[3], lim = inside && this.tool !== 'connect' ? Math.min(9 / k, 0.28 * Math.min(b[2] - b[0], b[3] - b[1])) : 9 / k; if (d < lim && (!best || d < best.d)) best = { type: 'port', id, port: q.id, d, t: null, x: px, y: py }; }
     if (best) return best;
     for (const id of cand) { const p = m.parts[id], b = box(this.doc.type(id), p); if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) { best = { type: 'part', id }; break; } }
     for (const id of cand) for (const q of this.doc.type(id).ports) { if (!q.strip || (best && best.id !== id)) continue; const t = nearestOnStrip(this.doc.type(id), m.parts[id], q, x, y), [px, py] = this.stripPoint(id, q, t), d = Math.hypot(px - x, py - y), lim = (best ? 4.5 : 10) / k; if (d < lim) return { type: 'port', id, port: q.id, t, x: px, y: py }; }
