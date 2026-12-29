@@ -7,6 +7,7 @@ name = "gascoustic"
 version = "0.2.0"
 description = "First-principles gas dynamics and acoustics: simulate engines, exhausts and wind instruments, and hear them"
 readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "numba>=0.59", "pyyaml>=6", "aiohttp>=3.9"]
 

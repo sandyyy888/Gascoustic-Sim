@@ -268,5 +268,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The font in the window is Barlow Semi Condensed (SIL Open Font License, see `src/gascoustic/gui/static/fonts`). This repository has no licence
-yet, so for now all rights are reserved.
+## Licence
+
+[MIT](LICENSE): use, change and share it freely, also commercially, as long as the licence text stays with it. The font in the window, Barlow Semi Condensed, has its own licence (SIL Open Font
+License, see `src/gascoustic/gui/static/fonts`).
