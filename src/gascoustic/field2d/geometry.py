@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import numpy as np
 
-SMALLEST = 0.2  # cells with less gas than this share become solid
+SMALLEST = 0.01  # cells with less gas than this share become solid; larger slivers would leave steps in the flow
+POCKET = 0.6  # a cell and its largest neighbour with less gas than this between them become solid
 MERGE = 0.95  # cells with less gas than this share exchange it with a neighbour after every step
-SNAP = 0.03  # walls closer than this (in cells) to a corner are moved onto it
+SNAP = 0.01  # walls closer than this (in cells) to a corner are moved onto it
 
 
 def segment_distance(X, Y, a, b):
@@ -112,10 +113,12 @@ class Cells:
         blocked = np.zeros_like(solid)
         while True:  # solid cells close their faces, which may shut in others
             ax[:, :-1][solid] = ax[:, 1:][solid] = ay[:-1][solid] = ay[1:][solid] = 0.0
-            blocked = ~solid & (ax[:, :-1] + ax[:, 1:] + ay[:-1] + ay[1:] <= 0) & (vol < 1)
+            v = np.pad(np.where(solid, 0.0, vol), 1)  # the largest neighbour the gas can reach
+            best = np.max([(ax[:, :-1] > 0) * v[1:-1, :-2], (ax[:, 1:] > 0) * v[1:-1, 2:], (ay[:-1] > 0) * v[:-2, 1:-1], (ay[1:] > 0) * v[2:, 1:-1]], 0)
+            blocked = ~solid & (vol < 1) & ((best <= 0) | (vol + best < POCKET))
             if not blocked.any():
                 break
-            solid |= blocked
+            solid = solid | blocked
         vol[solid] = 0.0
         self.solid, self.ax, self.ay, self.vol = solid, ax, ay, vol
         self.phi = phi
@@ -229,7 +232,10 @@ class Cells:
         side = np.where(np.abs(ux) > np.abs(uy), np.where(ux > 0, 1, 0), np.where(uy > 0, 3, 2))
         other = np.where(np.abs(ux) > np.abs(uy), np.where(uy > 0, 3, 2), np.where(ux > 0, 1, 0))
         open_ = np.stack([L, R, B, T], 1)
-        side = np.where(open_[np.arange(n), side], side, np.where(open_[np.arange(n), other], other, np.argmax(open_, 1)))
+        beyond = np.pad(self.vol, 1)
+        beyond = np.stack([beyond[jj, ii - 1], beyond[jj, ii + 1], beyond[jj - 1, ii], beyond[jj + 1, ii]], 1) * open_
+        r = np.arange(n)
+        side = np.where(beyond[r, side] >= 0.5, side, np.where(beyond[r, other] >= 0.5, other, np.argmax(beyond, 1)))
         s = np.nonzero((V < MERGE) & open_.any(1))[0]
         step = np.array(self.AROUND)[side[s]]
         nj, ni = cj[s] + step[:, 0], ci[s] + step[:, 1]

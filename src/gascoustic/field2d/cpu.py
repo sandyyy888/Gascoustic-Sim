@@ -244,7 +244,7 @@ def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, h
                 for h in range(NG):
                     q, t = first + step * (min(h, n - 1) if bc != OPEN else 0), first - step * (h + 1)
                     if c >= 0 and bc != OPEN:  # a slanted wall: the mirror image lies beside this row
-                        _mirror(w, first, t, wall, table, c, d, HALF - F(step * (h + 1)))
+                        _mirror(w, first, t, wall, table, c, d, HALF - F(step * (h + 1)), r0, p0)
                     else:
                         for v in range(5):
                             w[v, t] = w[v, q]
@@ -275,14 +275,16 @@ def _sweep_rows(U, kind, stop, cut, busy, table, wall, src, a, b, d, k, g, lo, h
 
 
 @nb.njit(**INLINE)
-def _mirror(w, q, t, wall, table, c, d, at):
+def _mirror(w, q, t, wall, table, c, d, at, r0, p0):
     """State at the mirror image of the point `at` (cells along the row, from the corner of the cut cell q).
     Close to a wall the gas changes along the wall but hardly across it."""
     nn, nt = table[c, UX + d], table[c, UY - d]
     s = (HALF - table[c, CY - d]) * nn - (at - table[c, CX + d]) * nt  # distance along the wall
-    z = ONE if d == 0 else -ONE
-    w[0, t], w[3, t] = w[0, q] + z * s * wall[c, SLOPE], w[3, q] + z * s * wall[c, SLOPE + 3]
-    w[1, t], w[2, t] = w[1, q] + z * s * wall[c, SLOPE + 1 + d], w[2, q] + z * s * wall[c, SLOPE + 2 - d]
+    s = s if d == 0 else -s
+    if abs(s * wall[c, SLOPE]) > HALF * (r0 + w[0, q]) or abs(s * wall[c, SLOPE + 3]) > HALF * (p0 + w[3, q]):
+        s = ZERO  # next to a shock
+    w[0, t], w[3, t] = w[0, q] + s * wall[c, SLOPE], w[3, q] + s * wall[c, SLOPE + 3]
+    w[1, t], w[2, t] = w[1, q] + s * wall[c, SLOPE + 1 + d], w[2, q] + s * wall[c, SLOPE + 2 - d]
     w[4, t] = w[4, q]
 
 
@@ -512,36 +514,34 @@ def wall_states(U, at, cut, table, g, k, wall, n):
 
 
 @nb.njit(**FAST)
-def share_out(U, at, pairs, share, g, old):
+def share_out(U, small, big, share, g, old):
     """State redistribution (after Berger & Giuliani 2021): each cut cell evens out with its neighbour away
     from the wall. Mass, momentum and energy of the pair stay the same. This is what keeps slivers stable;
     a version that spared the slope along the wall lost less sound but grew at some angles."""
     p0, r0 = g[G.P0], g[G.RHO0]
     two = g[G.TWO] > ZERO
-    for q in range(len(pairs)):
-        c, a, b = pairs[q]
-        j, i = at[c, 0], at[c, 1]
+    for q in range(len(small)):
+        j, i, a, b = small[q, 0], small[q, 1], big[q, 0], big[q, 1]
         r, rn = r0 + U[0, j, i], r0 + U[0, a, b]
         u, v, un, vn = U[1, j, i] / r, U[2, j, i] / r, U[1, a, b] / rn, U[2, a, b] / rn
         ig = ONE / _gm1((p0 + U[3, j, i]) / r, U[4, j, i] / r, g, two)
         for e in (0, 1, 2, 4):
             old[q, e] = U[e, a, b] - U[e, j, i]
         old[q, 3], old[q, 5] = ig * (U[3, a, b] - U[3, j, i]) + HALF * (rn * (un * un + vn * vn) - r * (u * u + v * v)), ig
-    for q in range(len(pairs)):
-        c, a, b = pairs[q]
-        _give(U, at[c, 0], at[c, 1], share[q, 0], old[q], r0)
-        _give(U, a, b, -share[q, 1], old[q], r0)
+    for q in range(len(small)):
+        _give(U, small[q, 0], small[q, 1], share[q, 0], old, q, r0)
+        _give(U, big[q, 0], big[q, 1], -share[q, 1], old, q, r0)
 
 
 @nb.njit(**INLINE)
-def _give(U, j, i, s, d, r0):
+def _give(U, j, i, s, d, q, r0):
     r = r0 + U[0, j, i]
     ke = HALF * (U[1, j, i] ** 2 + U[2, j, i] ** 2) / r
-    U[0, j, i] += s * d[0]
-    U[1, j, i] += s * d[1]
-    U[2, j, i] += s * d[2]
-    U[4, j, i] += s * d[4]
-    U[3, j, i] += (s * d[3] + ke - HALF * (U[1, j, i] ** 2 + U[2, j, i] ** 2) / (r0 + U[0, j, i])) / d[5]
+    U[0, j, i] += s * d[q, 0]
+    U[1, j, i] += s * d[q, 1]
+    U[2, j, i] += s * d[q, 2]
+    U[4, j, i] += s * d[q, 4]
+    U[3, j, i] += (s * d[q, 3] + ke - HALF * (U[1, j, i] ** 2 + U[2, j, i] ** 2) / (r0 + U[0, j, i])) / d[q, 5]
 
 
 @nb.njit(**PAR)
@@ -602,7 +602,10 @@ class CpuBackend:
         s, c = self.s, self.s.cells
         self.at, self.table = c.at, c.table if len(c.table) else np.zeros((1, K.COLUMNS), F)
         self.wall = np.zeros((len(self.table), WCOLS), F)
-        self.pairs, self.share, self.old = c.pairs, c.share, np.zeros((len(c.pairs), 6), F)
+        # small cells and the neighbours they share with, for the field and for its transpose
+        a, b = c.at[c.pairs[:, 0]], c.pairs[:, 1:]
+        self.pairs = [(np.ascontiguousarray(p), np.ascontiguousarray(q)) for p, q in ((a, b), (a[:, ::-1], b[:, ::-1]))]
+        self.share, self.old = c.share, np.zeros((len(a), 6), F)
         cut = np.where(s.mask >= 2, -1, c.cut).astype(np.int32)
         sx, sy = np.ones((s.ny, s.nx), np.uint8), np.ones((s.ny, s.nx), np.uint8)
         sx[:, :-1], sy[:-1] = c.ax[:, 1:-1] <= 0, c.ay[1:-1] <= 0
@@ -638,12 +641,12 @@ class CpuBackend:
             for d in ((1, 0) if self.flip else (0, 1)):
                 if d == 0:
                     sweep(self.U, self.kind[0], self.stop[0], self.cut[0], self.busy[0], self.table, self.wall, src, 0, k, g, s.bc[0], s.bc[1], self.rf, False, self.work, sp)
+                    share_out(self.U, *self.pairs[0], self.share, g, self.old)
                 else:
                     transpose(self.U, self.T, True)
                     sweep(self.T, self.kind[1], self.stop[1], self.cut[1], self.busy[1], self.table, self.wall, flipped, 1, k, g, s.bc[2], s.bc[3], self.rf, s.axisymmetric, self.work, sp)
+                    share_out(self.T, *self.pairs[1], self.share, g, self.old)
                     transpose(self.T, self.U, True)
-            if len(self.pairs):
-                share_out(self.U, self.at, self.pairs, self.share, g, self.old)
             self.flip = not self.flip
             if damping is not None:
                 damp(self.U, damping)

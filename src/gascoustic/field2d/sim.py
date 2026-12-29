@@ -10,6 +10,7 @@ from .gases import FieldGas
 from .geometry import Walls, line_distance, polygon_distance
 
 BROKEN = "The 2D solution broke down. Try smaller cells or a gentler source."
+CUT_CFL = 0.7  # walls that cut cells ring at the grid scale above about 0.75
 AXIS_NAMES = {"wall": 0, "open": 1, "axis": 2}
 
 
@@ -339,7 +340,7 @@ class FieldSim:
         for q in self.sources:  # sources may be faster than anything in the field yet
             c = q["c"] * math.sqrt(1 + abs(q["dp"]) * q["signal"].gain / self.p0)
             s = max(s, c + math.hypot(*q["vel"]) * max(q["signal"].gain, 1.0))
-        dt = self.cfl * self.dx / s
+        dt = (min(self.cfl, CUT_CFL) if len(self.cells.table) else self.cfl) * self.dx / s
         nu = self.mu / self.rho0
         return min(dt, 0.2 * self.dx**2 / max(nu * 2, 1e-30))
 
@@ -367,7 +368,7 @@ class FieldSim:
                     D, last = np.exp(-self.damping_rate * dt), dt
                 out = self.backend.advance(dt, src, [p["cell"] for p in self.probes], D)
                 v = self.backend.speed
-                if math.isfinite(v) and v * dt / self.dx <= 1.0:
+                if math.isfinite(v) and v * dt / self.dx <= (0.9 if len(self.cells.table) else 1.0):
                     break
                 self.backend.restore()  # too fast for this step size: repeat with a smaller one
                 dt = min(0.5 * dt, 0.7 * self.dx / v if math.isfinite(v) and v < 1e6 else dt)
