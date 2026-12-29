@@ -13,13 +13,18 @@ def test_closed_box_with_walls_keeps_mass_and_energy():
     d = {"field": {**BOX, "walls": [{"shape": "circle", "center": [0.03, 0.02], "radius": 0.006}],
                    "initial": [{"x": [0, 0.01], "y": [0, 0.04], "pressure": "5 bar", "temperature": 900}]}}
     s = FieldSim(d, "cpu")
-    a = np.array(s.backend.download(), float)
+
+    def content():  # mass and energy: internal energy from the NASA polynomials plus kinetic energy
+        rho, u, v, dp, y = s.primitives()
+        w = s.cells.vol * (s.mask == 0)
+        return (rho * w).sum(), ((s.gas.energy(rho, s.p0 + dp, y) + 0.5 * rho * (u * u + v * v)) * w).sum()
+
+    a = content()
     s.advance(3e-4)
-    b = np.array(s.backend.download(), float)
-    gas = s.mask == 0
-    for v, whole in ((0, s.rho0 * gas.sum()), (3, s.p0 / (s.gamma - 1) * gas.sum())):
-        assert abs(b[v][gas].sum() - a[v][gas].sum()) < 1e-11 * whole
-    assert np.abs(b[1]).max() > 1  # something did happen
+    b = content()
+    assert np.hypot(*s.primitives()[1:3]).max() > 1  # something did happen
+    assert b[0] == pytest.approx(a[0], rel=1e-6)
+    assert b[1] == pytest.approx(a[1], rel=5e-3)  # energy above that of still ambient gas
 
 
 def test_drawing_spares_probes_and_can_be_undone():

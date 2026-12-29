@@ -32,7 +32,7 @@ WALL, OPEN, AXIS = 0, 1, 2
 F = np.float32
 ZERO, ONE, TWO, THREE, SIX, HALF, FIFTH, EIGHTH, TWELFTH = F(0), F(1), F(2), F(3), F(6), F(0.5), F(0.2), F(0.125), F(1 / 12)
 TWOTHIRDS, LIM, TINY, TENTH, TEN, THIRD, FLAT0, MILLI = F(2 / 3), F(1.25), F(1e-30), F(0.1), F(10), F(0.33), F(0.75), F(1e-3)
-AXL, IV, WXL, NX, SRC, UX, UY, FR = K.AXL, K.IV, K.WXL, K.NX, K.SRC, K.UX, K.UY, K.FR
+AXL, IV, WXL, NX, SRC, UX, UY = K.AXL, K.IV, K.WXL, K.NX, K.SRC, K.UX, K.UY
 CX, CY, TW, BX, NB = K.CX, K.CY, K.TW, K.BX, K.NB
 AROUND = np.array(K.AROUND, np.int32)
 # Columns of the wall states. Density, velocity, p' and share right at the wall; pressure lever in x and y;
@@ -679,9 +679,10 @@ def diffuse(U, solid, g, Q, M, rim, ax, ay, iv, wu, wv, s, cs, dx, rf, axi, law,
         _spread(U, g, Q, M, ax, ay, iv, wu, wv, s, dx, rf, axi, law, ny * t // nt, ny * (t + 1) // nt)
 
 
-@nb.njit(**PAR)
+@nb.njit(**{**STRICT, "parallel": True})
 def transpose(A, B, swap):
-    """B[v, i, j] = A[v, j, i], exchanging the two momentum components."""
+    """B[v, i, j] = A[v, j, i], exchanging the two momentum components. Vanishing numbers become zero;
+    broken ones (NaN) must survive, hence no fast maths here."""
     ny, nx = A.shape[1], A.shape[2]
     nb_ = (nx + 15) // 16  # small blocks: power-of-two sizes would otherwise fight over cache lines
     for b in nb.prange(nb_):
@@ -690,7 +691,7 @@ def transpose(A, B, swap):
             for j in range(ny):
                 for i in range(16 * b, min(16 * b + 16, nx)):
                     x = A[v, j, i]
-                    B[t, i, j] = x if abs(x) > NOTHING else ZERO  # processors crawl through denormal numbers
+                    B[t, i, j] = ZERO if abs(x) < NOTHING else x  # processors crawl through denormal numbers
 
 
 @nb.njit(**PAR)

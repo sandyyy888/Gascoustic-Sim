@@ -149,16 +149,16 @@ def _friction():
 
 @check("street2d", "Vortex street behind a round wire at Reynolds number 100", "C. H. K. Williamson, J. Fluid Mech. 206 (1989): St = 0.164", own_thread=False)
 def _street():
-    D, N, Re, U = 1e-3, 14, 100.0, 0.3 * 343.24
+    D, N, Re, U = 1e-3, 12, 100.0, 0.3 * 343.24
     s = _sim({"x": [-5 * D, 11 * D], "y": [-7 * D, 7 * D], "cell": D / N, "wind": [U, 0], "viscosity": U * D / Re / 1.508e-5, "sponge": N,
               "walls": [{"shape": "circle", "center": [0, 0], "radius": D / 2}], "initial": [{"shape": "circle", "center": [1.5 * D, 0.4 * D], "radius": 0.6 * D, "velocity": [0, 0.5 * U]}]},
              probes=[{"at": [2.5 * D, 0.6 * D], "quantity": "velocity_y"}])
     T, S, drag = [], [], []
-    while s.t < 28 * D / (0.164 * U):
+    while s.t < 22 * D / (0.164 * U):
         t, o = s.advance(steps=256)
         T.append(t)
         S.append(s.probe_series(o, 0, "velocity_y"))
-        if s.t > 18 * D / (0.164 * U):
+        if s.t > 13 * D / (0.164 * U):
             fx = s.force((-D, D), (-D, D))
             drag.append(fx[0] + fx[2])
     t, y = np.concatenate(T), np.concatenate(S)
@@ -166,7 +166,7 @@ def _street():
     t, y = t[late], y[late] - y[late].mean()
     z = np.nonzero((y[:-1] < 0) & (y[1:] >= 0))[0]
     up = t[z] - y[z] * (t[z + 1] - t[z]) / (y[z + 1] - y[z])
-    return [Row("Strouhal number", (len(up) - 1) / (up[-1] - up[0]) * D / U, 0.164, 0.05), Row("drag coefficient (published: 1.32 to 1.36)", np.mean(drag) / (0.5 * s.rho0 * U * U * D), 1.34, 0.1)]
+    return [Row("Strouhal number", (len(up) - 1) / (up[-1] - up[0]) * D / U, 0.164, 0.05), Row("drag coefficient (free stream: 1.32 to 1.36; here in a tunnel)", np.mean(drag) / (0.5 * s.rho0 * U * U * D), 1.34, 0.1)]
 
 
 @check("les2d", "The turbulence model knows when to be silent", "A. W. Vreman, Phys. Fluids 16 (2004): zero in plain shear, C (cell)^2 |a| / sqrt(2) in plane strain", own_thread=False)

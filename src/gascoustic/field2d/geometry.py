@@ -48,31 +48,37 @@ def polygon_distance(X, Y, P):
 
 
 class Walls:
-    """Signed distance to the nearest wall at all cell corners, positive in the gas, in cells."""
+    """Signed distance to the nearest wall, positive in the gas, in cells: at all corners (phi) and in the
+    middle of the cells (mid). A shape is a function distance(X, Y) in metres, negative inside."""
 
     def __init__(self, x0, y0, dx, nx, ny):
-        self.dx, self.nx, self.ny = dx, nx, ny
+        self.dx = dx
         self.X, self.Y = np.meshgrid(x0 + np.arange(nx + 1) * dx, y0 + np.arange(ny + 1) * dx)
-        self.phi = np.full((ny + 1, nx + 1), 1e3)
+        self.Xm, self.Ym = np.meshgrid(x0 + (np.arange(nx) + 0.5) * dx, y0 + (np.arange(ny) + 0.5) * dx)
+        self.phi, self.mid = np.full((ny + 1, nx + 1), 1e3), np.full((ny, nx), 1e3)
 
     def copy(self):
         w = object.__new__(Walls)
         w.__dict__.update(self.__dict__)
-        w.phi = self.phi.copy()
+        w.phi, w.mid = self.phi.copy(), self.mid.copy()
         return w
 
     def add(self, distance):
-        self.phi = np.minimum(self.phi, distance / self.dx)
+        self.phi, self.mid = np.minimum(self.phi, distance(self.X, self.Y) / self.dx), np.minimum(self.mid, distance(self.Xm, self.Ym) / self.dx)
 
     def carve(self, distance):
-        self.phi = np.maximum(self.phi, -distance / self.dx)
+        self.phi, self.mid = np.maximum(self.phi, -distance(self.X, self.Y) / self.dx), np.maximum(self.mid, -distance(self.Xm, self.Ym) / self.dx)
 
     def stroke(self, pts, width, solid):
-        d = line_distance(self.X, self.Y, pts, width / 2 + 3 * self.dx) - width / 2
-        (self.add if solid else self.carve)(d)
+        (self.add if solid else self.carve)(lambda X, Y: line_distance(X, Y, pts, width / 2 + 3 * self.dx) - width / 2)
 
     def cells(self, y0=0.0, axisymmetric=False):
-        return Cells(self.phi, y0 / self.dx if axisymmetric else None)
+        """Regions of gas that merely touch belong together: a corner on the seam, with gas in the middle of
+        all cells around it, is no wall."""
+        m = np.pad(self.mid, 1, mode="edge")
+        around = np.minimum(np.minimum(m[:-1, :-1], m[1:, :-1]), np.minimum(m[:-1, 1:], m[1:, 1:]))
+        seam = (np.abs(self.phi) < SNAP) & (around > 0.2)
+        return Cells(np.where(seam, 0.5, self.phi), y0 / self.dx if axisymmetric else None)
 
 
 class Cells:
@@ -85,11 +91,11 @@ class Cells:
 
     # open faces (x low, x high, y low, y high), 1 / volume, weights of the wall's flux on shaded faces,
     # wall area (x, y; positive if the wall lies on the low side), extra pressure area of rings, wall normal
-    # (into the gas), friction factor, centroid of the gas; distance along the wall from there to the middle
+    # (into the gas), centroid of the gas; distance along the wall from there to the middle
     # of the wall; lever arms that move the face pressures to the middle of the open parts; which neighbours
     # the gas reaches
-    (AXL, AXH, AYL, AYH, IV, WXL, WXH, WYL, WYH, NX, NY, SRC, UX, UY, FR, CX, CY, TW, BX, BY, NB) = range(21)
-    COLUMNS = 21
+    (AXL, AXH, AYL, AYH, IV, WXL, WXH, WYL, WYH, NX, NY, SRC, UX, UY, CX, CY, TW, BX, BY, NB) = range(20)
+    COLUMNS = 20
     AROUND = ((0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1))  # (dj, di), bit by bit
 
     def __init__(self, phi, r0=None):
@@ -135,11 +141,16 @@ class Cells:
         free = ~solid & ~flag
         self.wv = 2.0 * free * ((ax[:, :-1] == 0).astype(float) + (ax[:, 1:] == 0))  # walls across x slow v
         self.wu = 2.0 * free * ((ay[:-1] == 0).astype(float) + (ay[1:] == 0))
-        self.wu[cj, ci] = self.wv[cj, ci] = self.table[:, self.FR]
+        self.wu[cj, ci] += self.drag[cj, ci]
+        self.wv[cj, ci] += self.drag[cj, ci]
+        rest = free & (self.drag > 0)
+        self.wu[rest] += self.drag[rest]
+        self.wv[rest] += self.drag[rest]
 
     def _table(self, cj, ci, poly, J, I, r0):
         n, t = len(cj), np.zeros((len(cj), self.COLUMNS))
         self.table = t.astype(np.float32)
+        self.drag = np.zeros(self.solid.shape)  # friction area / (distance x volume) of slanted walls
         self.pairs, self.share = np.zeros((0, 3), np.int32), np.zeros((0, 2), np.float32)
         if n == 0:
             return
@@ -218,12 +229,13 @@ class Cells:
             iv = rc / (V * (rl + cy))
         A = np.hypot(Nx, Ny)
         ux, uy = np.where(A > 1e-9, Nx / np.maximum(A, 1e-9), 1.0), np.where(A > 1e-9, Ny / np.maximum(A, 1e-9), 0.0)
-        dist = np.maximum(np.abs((cx - wx) * ux + (cy - wy) * uy), 0.1)
+        dist = np.maximum(np.abs((cx - wx) * ux + (cy - wy) * uy), 0.05)
         along = lambda x, y: y * ux - x * uy  # noqa: E731
         t[:, self.TW] = along(wx - cx, wy - cy)
         t[:, self.BX], t[:, self.BY] = along(arm[1, 0] - arm[0, 0], arm[1, 1] - arm[0, 1]), along(arm[3, 0] - arm[2, 0], arm[3, 1] - arm[2, 1])
         for col, v in ((self.AXL, axl), (self.AXH, axh), (self.AYL, yl), (self.AYH, yh), (self.IV, iv), (self.NX, Nx), (self.NY, Ny), (self.SRC, S),
-                       (self.UX, ux), (self.UY, uy), (self.FR, np.hypot(xh - xl, yh - yl) / (dist * V)), (self.CX, cx), (self.CY, cy)):
+                       (self.UX, ux), (self.UY, uy)
+                       , (self.CX, cx), (self.CY, cy)):
             t[:, col] = v
         self.table = t.astype(np.float32)
         # small cells share their gas with the neighbour away from the wall after every step
@@ -245,6 +257,17 @@ class Cells:
         np.add.at(count, (nj, ni), 1)
         wn = vn / (1 + count[nj, ni])  # what the neighbour brings in, when several small cells lean on it
         self.pairs = np.stack([s, nj, ni], 1).astype(np.int32)
+        # friction acts on the pair as a whole: its distance to the wall, and its share for each of the two
+        give = wn / (size[s] + wn)
+        qx, qy = np.where(m >= 0, cx[np.maximum(m, 0)], 0.5) + step[:, 1], np.where(m >= 0, cy[np.maximum(m, 0)], 0.5) + step[:, 0]
+        away = np.abs((qx - wx[s]) * ux[s] + (qy - wy[s]) * uy[s])
+        d = dist.copy()
+        d[s] += give * (np.maximum(away, dist[s]) - dist[s])
+        force = np.hypot(xh - xl, yh - yl) / d
+        own = np.ones(n)
+        own[s] = 1 - give
+        self.drag[cj, ci] = force * own / V
+        np.add.at(self.drag, (nj, ni), force[s] * give / self.vol[nj, ni])
         self.share = np.stack([wn / (size[s] + wn), size[s] / vn * wn / (size[s] + wn)], 1).astype(np.float32)
 
     def outline(self, phi=None):

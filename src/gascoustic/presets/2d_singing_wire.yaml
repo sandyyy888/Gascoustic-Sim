@@ -1,0 +1,22 @@
+name: "Singing wire: vortex street"
+description: >
+  Wind blows past a wire 2 mm thick. Vortices peel off above and below in turn, and the wire hums at
+  the beat, the sound of telegraph lines and roof racks. Twice the wind gives twice the pitch.
+gas: air
+field:
+  x: [-10 mm, 30 mm]
+  y: [-11 mm, 11 mm]
+  cell: 0.15 mm
+  wind: [60 m/s, 0 m/s]
+  viscosity: 40            # thicker air: a calm, regular street, as at Reynolds number 200
+  sponge: 14
+  walls:
+    - {shape: circle, center: [0 mm, 0 mm], radius: 1 mm}
+  initial:
+    - {shape: circle, center: [3 mm, 1 mm], radius: 1.2 mm, velocity: [0 m/s, 30 m/s]}   # a nudge to start it
+  force: {x: [-2 mm, 2 mm], y: [-2 mm, 2 mm]}      # drag and lift, written to forces.csv by "render"
+  show: vorticity
+  duration: 6 ms
+probes:
+  - {id: wake, at: [6 mm, 1.5 mm], quantity: velocity_y, label: Swinging of the wake}
+  - {id: sound, at: [0 mm, 8 mm], label: Hum beside the wire}

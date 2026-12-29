@@ -146,7 +146,7 @@ class FieldSim:
         for i, body in enumerate(s.raw("walls", []) or []):
             w = Spec(body, f"field.walls[{i}]")
             gasy = w.flag("gas", False)  # carve an opening instead of adding a wall
-            (self._walls.carve if gasy else self._walls.add)(Shape(w).distance(self._walls.X, self._walls.Y))
+            (self._walls.carve if gasy else self._walls.add)(Shape(w).distance)
             w.done()
         self.strokes = []  # walls drawn or erased by hand: (points, width, solid)
         for i, body in enumerate(data.get("strokes") or []):
@@ -295,6 +295,7 @@ class FieldSim:
             f = w.phi
             full = 0.25 * (f[:-1, :-1] + f[1:, :-1] + f[:-1, 1:] + f[1:, 1:]) <= 0
             e = np.pad(full, 1, mode="edge")
+            w.mid = np.where(full, -0.5, 0.5)
             w.phi = np.where(e[:-1, :-1] | e[1:, :-1] | e[:-1, 1:] | e[1:, 1:], 0.0, 1.0)
             w.phi[(e[:-1, :-1] & e[1:, :-1] & e[:-1, 1:] & e[1:, 1:])] = -1.0
         return w.cells(self.y0, self.axisymmetric)
