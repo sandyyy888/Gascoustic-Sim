@@ -179,8 +179,42 @@ def transmission_loss(raw, inlet="", outlet="", f=None, overrides=None, running=
     return {"f": f, "tl": LinearResponse(net, T, None, u).transmission_loss(f, inlet, outlet), "inlet": inlet, "outlet": outlet, "limit": 0.586 * c / widest}
 
 
+def silencers(raw) -> dict:
+    """Parts that could be left out of a model: {id: type}, everything with one way in and one way out."""
+    from ..parts.library import TYPES
+
+    out = {}
+    for id, p in (raw.get("parts") or {}).items():
+        t = TYPES.get(p.get("type")) if isinstance(p, dict) else None
+        if t and t.id in ("absorber", "chamber_muffler", "box_muffler", "catalyst", "filter_dpf", "resonator", "quarter_wave", "air_filter", "orifice", "flap"):
+            out[id] = t.id
+    return out
+
+
+def _part_left_out(raw, element) -> dict:
+    out, have = copy.deepcopy(raw), silencers(raw)
+    hits = [k for k, t in have.items() if element in (k, t)] or [k for k, t in have.items() if element == "muffler" and "muffler" in t or element == "muffler" and t == "absorber"]
+    if not hits:
+        raise ConfigError(f"there is no part '{element}' that could be left out (there is: {', '.join(have) or 'none'})")
+    for id in hits:
+        p = out["parts"].pop(id)
+        x, y = p.get("at", [0, 0])
+        first = {"in": f"{id}_in.port", "out": f"{id}_out.port"}
+        swap = lambda r: first.get(r.split(".", 1)[1].split(":")[0], r) if isinstance(r, str) and r.split(".")[0] == id and "." in r else r  # noqa: B023,E731
+        out["parts"] |= {f"{id}_in": {"type": "junction", "at": [x - 60, y]}, f"{id}_out": {"type": "junction", "at": [x + 60, y]}}
+        for q in out["pipes"].values():
+            q["from"], q["to"] = swap(q["from"]), swap(q["to"])
+        out["links"] = [[swap(a) for a in ln] for ln in out.get("links") or []]
+        d = p.get("core") or p.get("tube") or next((q.get("diameter") for q in out["pipes"].values() if first["out"] == q["from"] and q.get("diameter")), None) or next((q.get("diameter") for q in out["pipes"].values() if first["in"] == q["to"]), None)
+        short = have[id] in ("resonator", "quarter_wave", "orifice", "flap")
+        out["pipes"][id] = {"from": first["in"], "to": first["out"], "length": "40 mm" if short else p.get("length", "450 mm"), "diameter": d or "50 mm"}
+    return out
+
+
 def without(raw, element) -> dict:
     """The same engine with one element of the exhaust replaced by plain pipe of the same length."""
+    if "engine" not in raw and raw.get("parts"):
+        return _part_left_out(raw, element)
     out = copy.deepcopy(raw)
     items = settings.get(out, "exhaust.system")
     if not isinstance(items, list):

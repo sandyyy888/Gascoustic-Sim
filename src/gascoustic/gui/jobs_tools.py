@@ -20,7 +20,7 @@ import numpy as np
 
 from ..config import preset_names
 from ..net.simulation import SimulationError
-from ..studio.evaluate import Cancelled, Output, chambers, description, simulate, verify
+from ..studio.evaluate import Cancelled, Output, chambers, description, simulate, unfolded, verify
 from ..units import ConfigError
 
 COUNT = itertools.count(1)
@@ -196,13 +196,12 @@ def _speeds(v, default):
 def _context(job):
     """Everything the forms offer for choosing."""
     from ..studio import settings
-    from ..studio.acoustics import silencer_ends
+    from ..studio.acoustics import silencer_ends, silencers
     from ..studio.evaluate import FIGURES, SOUNDS
 
     raw = job.raw
     p = verify(raw)
     net, engine = p.net, p.kind == "engine"
-    system = settings.get(raw, "exhaust.system")
     skip = ("simulation.", "microphones", "probes", "run.")
     ends = ("", "")
     try:
@@ -212,7 +211,7 @@ def _context(job):
     return {"engine": engine, "name": p.name, "numbers": [n for n in settings.numbers(raw) if not n["path"].startswith(skip)],
             "controls": sorted({*net.controls, *(("throttle", "spark", "lambda", "load") if engine else ())}),
             "cylinders": [n for n, d in net.nodes.items() if d.get("cyl") is not None], "pipes": [q.id for q in net.pipes], "mics": _mics(p),
-            "elements": [next(iter(i)) for i in system if isinstance(i, dict)] if isinstance(system, list) else [], "ends": ends,
+            "elements": list(silencers(job.raw)), "ends": ends,
             "outputs": [{"id": k, "label": v[0], "unit": v[1]} for k, v in FIGURES.items() if engine and k != "rpm"] + [{"id": k, "label": v[0], "unit": v[1]} for k, v in SOUNDS.items() if k != "pitch" or not engine],
             "presets": preset_names(), "redline": float(net.meta.get("redline", 7000)), "idle": float(net.meta.get("idle", 1000)), "rpm": float(job.live.session.sim.rpm) if job.live.session is not None and engine else 0.0}
 
@@ -467,7 +466,7 @@ def _compare(job, other="", other_text="", speeds="", outputs=("torque", "bsfc",
 
     if not other_text and other not in preset_names():  # the window may name examples, not files on the disk
         raise ConfigError(f"there is no built-in example '{str(other)[:60]}'")
-    a, b = description(other_text + "\n" if other_text else other)[0], job.raw
+    a, b = unfolded(description(other_text + "\n" if other_text else other)[0]), job.raw
     v, point = _speeds(speeds, "2000:6000:1000"), job.point(at)
     n = [{q["path"]: str(q["value"]) for q in numbers(d)} for d in (a, b)]
     jobs = [(d, s) for s in v for d in (a, b)]

@@ -116,6 +116,15 @@ def description(source) -> tuple[dict, str, str]:
     return raw, text, str(raw.get("name", stem))
 
 
+def unfolded(raw) -> dict:
+    """The description in parts, also if it was written in the short form with `engine:`."""
+    if "engine" not in raw:
+        return raw
+    from ..parts.expand import expand
+
+    return expand(copy.deepcopy(raw))
+
+
 def workers(n=None) -> int:
     """How many simulations to run side by side: one processor core stays free for everything else."""
     return max(1, min(int(n), 64)) if n else max(1, min((os.cpu_count() or 2) - 1, 16))

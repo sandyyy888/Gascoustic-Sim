@@ -1,7 +1,10 @@
+import copy
+
 import pytest
 import yaml
 
-from gascoustic.config import ConfigError, load, parse_text, preset_names, probe_line, read_text, replace_block
+from gascoustic.config import ConfigError, build_project, load, parse_text, preset_names, read_text, replace_block
+from gascoustic.parts.text import to_yaml, wizard
 from gascoustic.units import parse
 
 
@@ -39,18 +42,52 @@ def test_not_a_mapping():
 
 
 def test_no_is_nitric_oxide_not_false():
-    assert parse_text("gas: {N2: 0.9, NO: 0.1}\npipes: [{id: a, from: closed, to: open, length: 1 m, diameter: 20 mm}]").net
+    assert parse_text("gas: {N2: 0.9, NO: 0.1}\npipes: {a: {from: [0, 0], to: [300, 0], length: 1 m, diameter: 20 mm}}").net
 
 
-def test_hand_placed_probes_survive_in_the_text():
-    text, _ = read_text("single_450")
-    p = parse_text(text)
-    p.net.probe("mine", pipe="exhaust1", x=0.1234, kind="temperature", label='Pipe, "hot" side')
-    new = replace_block(text, "probes", [probe_line(q) for q in p.net.probes])
-    q = parse_text(new)
-    assert [(a["id"], a["kind"], a["label"]) for a in q.net.probes] == [(a["id"], a["kind"], a["label"]) for a in p.net.probes]
-    assert q.net.probes[-1]["x"] == pytest.approx(0.1234, abs=1e-4)
-    assert parse_text(replace_block(new, "probes", [])).net.probes == []  # none stays none
+def test_text_and_model_say_the_same():
+    """What the window writes can be read again and builds the same machine."""
+    for name in ("i4_2.0", "two_stroke_125", "flute", "rotary_4rotor"):
+        a = load(name)
+        b = parse_text(to_yaml(a.raw))
+        assert b.raw["parts"].keys() == a.raw["parts"].keys() and [p.id for p in a.net.pipes] == [p.id for p in b.net.pipes]
+        assert sum(p.length for p in b.net.pipes) == pytest.approx(sum(p.length for p in a.net.pipes), rel=1e-4)
+
+
+WIZARD = [dict(), dict(cylinders=8, layout="v", exhaust="sport"), dict(cylinders=6, layout="v", induction="turbo"), dict(induction="blower"), dict(kind="two-stroke", cylinders=2), dict(kind="rotary", cylinders=2),
+          dict(cylinders=1, exhaust="open"), dict(cylinders=2, layout="v", angle="45 deg"), dict(fuel="diesel", induction="turbo", compression_ratio=16.5, redline="4500 rpm"), dict(cylinders=6, layout="flat", valves=2)]
+
+
+@pytest.mark.parametrize("spec", WIZARD, ids=lambda s: "-".join(map(str, s.values())) or "default")
+def test_wizard_engines_have_no_problems(spec):
+    p = build_project(wizard(spec), strict=False)
+    assert p.kind == "engine" and not [i.text for i in p.built.model.issues if i.level != "info"]
+
+
+def test_wizard_says_what_it_cannot_do():
+    with pytest.raises(ConfigError, match="turbo"):
+        wizard({"cylinders": 1, "induction": "turbo"})
+
+
+@pytest.mark.parametrize("change,where,says", [
+    (lambda m: m["parts"]["cyl1"].update(bore="9 furlong"), "cyl1", "furlong"), (lambda m: m["parts"]["cyl1"].update(boore="90 mm"), "cyl1", "bore"),
+    (lambda m: m["links"].append(["cyl1.crank", "nosuch.pins"]), "", "nosuch"), (lambda m: m["links"].append(["crank.out", "intake1@50%"]), "", "shaft"),
+    (lambda m: m["pipes"]["exhaust1"].update(length="-3 mm"), "exhaust1", "Length"), (lambda m: m["parts"].update(x={"type": "warp_drive"}), "x", "warp_drive")])
+def test_problems_name_the_part(change, where, says):
+    raw = copy.deepcopy(load("single_450").raw)
+    change(raw)
+    bad = [i for i in build_project(raw, strict=False).built.model.issues if i.level == "error"]
+    assert bad and any(says.lower() in i.text.lower() for i in bad) and (not where or any(i.id == where for i in bad)), [i.text for i in bad]
+    with pytest.raises(ConfigError):
+        build_project(raw)
+
+
+def test_variables_drive_settings():
+    raw = copy.deepcopy(load("single_450").raw)
+    raw["variables"] = {"primary": "700 mm"}
+    raw["pipes"]["exhaust1"]["length"] = "=primary*1.1"
+    p = build_project(raw)
+    assert p.net.get_pipe("exhaust1").length == pytest.approx(0.77 + 0.06, abs=1e-6)  # with the channel in the head
 
 
 def test_replace_block_keeps_the_rest():
