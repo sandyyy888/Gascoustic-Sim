@@ -374,20 +374,24 @@ def storage(m, n, dt):
 
 
 @nb.njit(**INLINE)
+def one_side(m, k, n, dt):
+    """Pressure junction n would have without neck k, and how much it rises per kg/s fed in."""
+    nf, ni = m.nodes_f, m.nodes_i
+    num, den = ports_answer(m, ni[n, NI_P0], ni[n, NI_P0] + ni[n, NI_NP], nf[n, NF_PBAR], nf[n, NF_T], nf[n, NF_R], nf[n, NF_CP])
+    a, b = necks_answer(m, n, k)
+    c = storage(m, n, dt)
+    den += b + c
+    return (num + a + c * nf[n, NF_P]) / den, 1.0 / den
+
+
+@nb.njit(**INLINE)
 def neck_between_junctions(m, k, dt):
     """Both ends of the neck react at once. Solve for its flow, then freeze it, so that the two
     junctions see the same number and no mass is lost."""
-    nf, ni = m.nodes_f, m.nodes_i
-    p, y = [0.0, 0.0], [0.0, 0.0]
-    for s in range(2):
-        n = m.necks_i[k, K_A + s]
-        num, den = ports_answer(m, ni[n, NI_P0], ni[n, NI_P0] + ni[n, NI_NP], nf[n, NF_PBAR], nf[n, NF_T], nf[n, NF_R], nf[n, NF_CP])
-        a, b = necks_answer(m, n, k)
-        c = storage(m, n, dt)
-        den += b + c
-        p[s], y[s] = (num + a + c * nf[n, NF_P]) / den, 1.0 / den
+    pa, ya = one_side(m, k, m.necks_i[k, K_A], dt)
+    pb, yb = one_side(m, k, m.necks_i[k, K_B], dt)
     al, be = m.necks_f[k, KF_ALPHA], m.necks_f[k, KF_BETA]
-    m.necks_f[k, KF_ALPHA] = (al + be * (p[0] - p[1])) / (1.0 + be * (y[0] + y[1]))
+    m.necks_f[k, KF_ALPHA] = (al + be * (pa - pb)) / (1.0 + be * (ya + yb))
     m.necks_f[k, KF_BETA] = 0.0
 
 

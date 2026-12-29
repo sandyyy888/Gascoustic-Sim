@@ -706,6 +706,9 @@ class Live(threading.Thread):
         s = self.session
         k = max(1, round(c["n"] / c["every"]))
         cells, nodes, crank, lifts, angles = (np.concatenate(c[q])[:k] for q in ("cells", "nodes", "crank", "lifts", "angles"))
+        gaps = s.sim.model.G[L.G_IV] <= 0.0  # padding between the pipes, not gas
+        if gaps.any():
+            cells[:, :, gaps] = cells[:, :, [int(np.argmin(gaps))]]
         # 16-bit quantised fields keep a capture small
         lo = cells.min(axis=(0, 2)).astype(float)
         hi = np.maximum(cells.max(axis=(0, 2)).astype(float), lo + 1e-6 * (1 + np.abs(lo)))  # gas at rest has no range
