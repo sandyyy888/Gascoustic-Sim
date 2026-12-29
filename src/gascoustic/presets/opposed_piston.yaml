@@ -7,30 +7,30 @@ fuel: gasoline
 octane: 100
 parts:
   c1: {type: opposed_cylinder, at: [0, 0], bore: 80 mm, stroke: 80 mm, stroke_b: 80 mm, compression_ratio: 10, lead: 10 deg}
-  crank: {type: crankshaft, at: [-200, 220], redline: 3500 rpm}
-  crank2: {type: crankshaft, at: [200, 220]}
-  wheels: {type: gear, at: [0, 320], ratio: 1.0, label: Gears between the cranks}
-  dyno: {type: dyno, at: [-200, 380]}
-  plug1: {type: spark_plug, at: [-40, -60]}
-  inj1: {type: injector, at: [-10, -70], start: 250 deg}
-  ex1: {type: piston_port, at: [60, -60], role: exhaust, piston: b, opens: 110 deg, width: 120 mm}
-  tr1: {type: piston_port, at: [60, 60], role: transfer, piston: a, opens: 120 deg, width: 120 mm}
-  air: {type: supply, at: [320, 60], pressure: 0.4 bar, label: Scavenge air}
-  muffler: {type: absorber, at: [560, -60], length: 400 mm, shell: 130 mm, core: 50 mm}
+  crank: {type: crankshaft, at: [0, 230], redline: 3500 rpm}
+  crank2: {type: crankshaft, at: [-160, -240]}
+  wheels: {type: gear, at: [-320, 0], ratio: 1.0, label: Gears between the cranks}
+  dyno: {type: dyno, at: [200, 230]}
+  plug1: {type: spark_plug, at: [-65.0, -13.6], turn: 270}
+  inj1: {type: injector, at: [-67.0, 20.4], start: 250 deg, turn: 270}
+  ex1: {type: piston_port, at: [65.0, -61.2], role: exhaust, piston: b, opens: 110 deg, width: 120 mm, flip: true}
+  tr1: {type: piston_port, at: [65.0, 61.2], role: transfer, piston: a, opens: 120 deg, width: 120 mm, flip: true}
+  air: {type: supply, at: [320, 61.2], pressure: 0.4 bar, label: Scavenge air}
+  muffler: {type: absorber, at: [560, -61.2], length: 400 mm, shell: 130 mm, core: 50 mm}
 pipes:
   intake1: {from: air.port, to: tr1.port, length: 200 mm, diameter: 50 mm}
   exhaust1: {from: ex1.port, to: muffler.in, length: 600 mm, diameter: 50 mm}
-  tailpipe: {from: muffler.out, to: [800, -60], length: 300 mm, diameter: 50 mm}
+  tailpipe: {from: muffler.out, to: [800, -61.2], length: 300 mm, diameter: 50 mm}
 links:
   - [c1.crank_a, crank.pins]
   - [c1.crank_b, crank2.pins]
   - [wheels.a, crank.front]
   - [wheels.b, crank2.front]
   - [crank.out, dyno.shaft]
-  - [plug1.tip, c1.bore_side]
-  - [inj1.tip, c1.bore_side]
-  - [ex1.cylinder, c1.bore_side]
-  - [tr1.cylinder, c1.bore_side]
+  - [plug1.tip, 'c1.bore_side:0.42']
+  - [inj1.tip, 'c1.bore_side:0.62']
+  - [ex1.cylinder, 'c1.bore_side2:0.14']
+  - [tr1.cylinder, 'c1.bore_side2:0.86']
 probes:
   - {id: cylinder, part: c1, quantity: pressure, label: Pressure between the pistons}
   - {id: port, pipe: exhaust1, x: 20 mm, quantity: pressure, label: Exhaust port}

@@ -197,7 +197,7 @@ part("cylinder", "Cylinder", "engine", "Piston, rod and combustion chamber. Dock
       P("piston_mass", "Piston, pin and small end", "mass", None, "g", 0, 1000, help="Reciprocating mass for the shaking force and piston slap; empty: estimated from the bore", group="Losses", **ADV)],
      keywords="piston combustion chamber bore stroke", signals=CYL_SIGNALS)
 part("opposed_cylinder", "Opposed-piston cylinder", "engine", "Two pistons in one bore, each on its own crank or on two pins of one. No head at all: gas enters and leaves through ports.", (90, 230),
-     [gas("bore_side", (-45, 0), (-1, 0), "Middle of the bore: plug, injector, valves", many=True, strip=(-45, -30, -45, 30)), shaft("crank_a", (0, 115), (0, 1), "Crank of the lower piston"),
+     [gas("bore_side", (-45, 0), (-1, 0), "Middle of the bore: plug, injector, valves", many=True, strip=(-45, -85, -45, 85)), gas("bore_side2", (45, 0), (1, 0), "Middle of the bore, other side", many=True, strip=(45, -85, 45, 85)), shaft("crank_a", (0, 115), (0, 1), "Crank of the lower piston"),
       shaft("crank_b", (0, -115), (0, -1), "Crank of the upper piston")],
      [mm("bore", "Bore", 0.08, 5e-3, 1.5, group="Geometry"), mm("stroke", "Stroke, lower piston", 0.08, 2e-3, 4, group="Geometry"), mm("stroke_b", "Stroke, upper piston", 0.08, 2e-3, 4, group="Geometry"),
       mm("rod", "Rod length", None, 5e-3, 10, group="Geometry"), num("compression_ratio", "Compression ratio", 15.0, 1.2, 40, group="Geometry"),

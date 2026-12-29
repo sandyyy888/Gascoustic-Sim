@@ -87,7 +87,7 @@ Can be measured: pressure (`pressure`), temperature (`temperature`), density (`d
 
 Two pistons in one bore, each on its own crank or on two pins of one. No head at all: gas enters and leaves through ports.
 
-Connections: `bore_side` (Middle of the bore: plug, injector, valves), `crank_a` (Crank of the lower piston), `crank_b` (Crank of the upper piston).
+Connections: `bore_side` (Middle of the bore: plug, injector, valves), `bore_side2` (Middle of the bore, other side), `crank_a` (Crank of the lower piston), `crank_b` (Crank of the upper piston).
 
 | Setting | Meaning | Default |
 | --- | --- | --- |

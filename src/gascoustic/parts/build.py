@@ -29,7 +29,7 @@ AIR = "ambient"
 HOT = {("rotor", "exhaust"), ("turbine", "in"), ("turbine", "out"), ("catalyst", "in"), ("filter_dpf", "in")}
 COLD = {("rotor", "intake"), ("compressor", "in"), ("compressor", "out"), ("blower", "in"), ("blower", "out"), ("throttle", "in"), ("throttle", "out"),
         ("carburettor", "in"), ("carburettor", "out"), ("air_filter", "in"), ("air_filter", "out")}
-SAME_NODE = {"collector": ("in", "out"), "resonator": ("in", "out"), "quarter_wave": ("in", "out"), "cylinder": ("head", "side", "side2"),
+SAME_NODE = {"collector": ("in", "out"), "resonator": ("in", "out"), "quarter_wave": ("in", "out"), "cylinder": ("head", "side", "side2"), "opposed_cylinder": ("bore_side", "bore_side2"),
              "x_pipe": ()}
 THROUGH = {"throttle": ("in", "out"), "flap": ("in", "out"), "orifice": ("in", "out"), "relief_valve": ("in", "out"), "reed_valve": ("in", "out"),
            "rotary_valve": ("in", "out"), "compressor": ("in", "out"), "turbine": ("in", "out"), "blower": ("in", "out"), "carburettor": ("in", "out"),
