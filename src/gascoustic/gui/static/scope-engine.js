@@ -416,3 +416,5 @@ export class ScopeEngine {
     this.post({ type: 'table', crank: this.crank, x: S.map((j) => X[j]), ids: this.strips.map((s) => s.id), units: this.strips.map((s) => S2(s).unit), cols: this.strips.map((s) => (s.ring ? S.map((j) => s.ring.a[I[j] & s.ring.mask] * S2(s).k + S2(s).o) : [])), f: Array.from({ length: BINS }, (_, i) => F0 * (F1 / F0) ** ((i + 0.5) / BINS)), db: [...this.db] });
   }
 }
+
+export { Fft, Ring, niceStep }; // also used by the live tools
