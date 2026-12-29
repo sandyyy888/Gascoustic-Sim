@@ -28,6 +28,7 @@ def compile_model(raw: dict, tolerance=0.0, seed=1) -> Built:
         model.info("The workbench is empty. Drag parts from the left onto it.")
     if not model.errors:
         add_probes(built)
+        shells(built)
         built.program = Program(model, built.net, lambda p: sensor(built, p))
     return built
 
@@ -237,12 +238,38 @@ def source_of(built, sources, name):
     return [k for k, s in enumerate(sources) if s["label"] in names or s["label"].split(".")[0] == name]
 
 
+def shells(built: Built, most=6):
+    """Hidden probes inside the bodies that let sound through their walls: mufflers and exhaust pipes."""
+    net, found = built.net, []
+    for p in built.model.parts.values():
+        if p.type.id in ("absorber", "chamber_muffler"):
+            q = max((q for q in net.pipes if q.id.startswith(f"{p.id}.")), key=lambda q: q.diameter(q.length / 2), default=None)
+            if q is not None:
+                found.append((p["shell"] * p["length"], {"pipe": q.id, "x": q.length / 2, "node": None}, p["shell"], p["thickness"], [-0.5, 0.0, 0.0]))
+        elif p.type.id == "box_muffler":
+            found.append((p["width"] * p["length"], {"pipe": None, "x": 0.0, "node": p.id}, p["width"], p["thickness"], [-0.5, 0.0, 0.0]))
+    if built.engine:
+        for id, d in built.model.pipes.items():
+            q = next((q for q in net.pipes if q.id == id), None)
+            if q is not None and q.group == "exhaust":
+                D = float(q.diameter(q.length / 2))
+                found.append((D * q.length, {"pipe": id, "x": q.length / 2, "node": None}, D, d["thickness"], [-1.5 if q.a.valve >= 0 else -0.8, 0.0, 0.0]))
+    found.sort(key=lambda t: -t[0])
+    net.hidden = [{"id": f"~wall{k}", **where, "kind": "pressure", "label": "", "shell": (D, t), "at": at} for k, (_, where, D, t, at) in enumerate(found[:most])]
+
+
 def microphones(built: Built, sources):
     if not sources:
         return []
     m = built.model
     place, side = openings(built, sources)
     out = []
+
+    solid = {q["id"]: q["at"] for q in built.net.hidden}
+    if built.engine:
+        solid["body"] = [-2.2, 0.0, 0.2]
+    for i, s in enumerate(sources):
+        s["front"] = side[i] != "exhaust" and built.engine
 
     def one(id, label, near, r, angle, height, position=None, ground=None):
         o, ax = np.zeros(3), np.array([1.0, 0, 0])
@@ -257,7 +284,14 @@ def microphones(built: Built, sources):
         pos = list(position) if position else (o + r * np.array([math.cos(a) * ax[0], math.sin(a), 0.0])).tolist()
         if height is not None:
             ground = pos[2] - height
-        out.append(make_microphone(id, pos, place, sources, ground, label or id))
+        mic = make_microphone(id, pos, place, sources, ground, label or id)
+        mic.distance = r or float(np.linalg.norm(np.array(pos)))
+        for k, at in solid.items():
+            far = [max(float(np.linalg.norm(np.array(pos) - at)), 0.3)]
+            if ground is not None:
+                far.append(float(np.linalg.norm(np.array(pos) - [at[0], at[1], 2 * ground - at[2]])))
+            mic.others[k] = far
+        out.append(mic)
 
     for i, body in enumerate(m.raw.get("microphones") or []):
         s = Spec(body, f"microphones[{i}]")

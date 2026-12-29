@@ -603,6 +603,9 @@ class Builder:
              "CF_WM": p.v.get("burn_shape", 2.0), "CF_ETA": p["efficiency"], "CF_COV": p["variation"], "CF_TURB": p.v.get("turbulence", 1.0), "CF_TSHARE": p.v.get("tumble", 0.0),
              "CF_TRAVEL": 1.0 + min(q["position"] for q in plugs) if plugs else 1.0, "CF_HVAP": hv, "CF_KSTEP": knock if auto else 0.0,
              "CF_THEAD": p["head_temperature"], "CF_TPIST": p["piston_temperature"], "CF_TLINER": p["liner_temperature"], "CF_HMULT": p["heat_factor"], "CF_COVOL": 8.6e-4}
+        if p["wall_model"] == "auto":  # thermal resistance from the surface to coolant or oil, m2K/W: 10 mm of aluminium and the film behind it
+            extra = 6e-4 if p["coating"] == "ceramic" else 0.0
+            f.update(CF_TCOOL=p["coolant"], CF_RHEAD=2.4e-4 + extra, CF_RPIST=4.0e-4 + extra, CF_RLIN=1.7e-4)
         i = {"CI_COMB": {"none": L.B_NONE, "wiebe": L.B_WIEBE, "flame": L.B_FLAME, "diesel": L.B_DIESEL}[kind], "CI_FUEL": L.F_PREMIXED, "CI_PLUGS": len(plugs)}
         if plug and kind != "diesel":
             if not auto:

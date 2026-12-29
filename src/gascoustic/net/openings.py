@@ -51,11 +51,14 @@ def cam_valve(m, k, a, per, dt):
             d = s0 + (s - s0) * (j + 1) / n - x  # how far the valve train is squeezed
             f = max(kc * d + cc * (vs - v), 0.0) if d > 0.0 else 0.0
             v += h * (f + push - vf[k, VF_F0] - ks * x) / mass
+            shut = x <= 0.0  # resting on its seat already: that is no impact
             x += h * v
             if x <= 0.0:
                 x = 0.0
                 if v < 0.0:
-                    if v < -0.02:
+                    if shut:
+                        v = 0.0
+                    elif v < -0.02:
                         vf[k, VF_HIT] += 1.25 * mass * -v
                         vf[k, VF_VSEAT] = -v
                     v = -0.25 * v if v < -0.05 else 0.0

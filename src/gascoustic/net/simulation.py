@@ -61,8 +61,9 @@ class Simulation:
     # --- probes ----------------------------------------------------------------------------------
     def set_probes(self):
         """(Re)place the probes listed in the network; can be called between runs."""
-        rows = [self.net.locate(p) for p in self.net.probes]
-        self.probe_ids = [p["id"] for p in self.net.probes]
+        probes = [*self.net.probes, *self.net.hidden]
+        rows = [self.net.locate(p) for p in probes]
+        self.probe_ids = [p["id"] for p in probes]
         pi = np.array([a for a, _ in rows], np.int64).reshape(-1, 4)
         pf = np.array([[w] for _, w in rows], float).reshape(-1, 1)
         self.model = self.model._replace(probes_i=pi, probes_f=pf)

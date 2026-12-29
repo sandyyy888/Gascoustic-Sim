@@ -117,6 +117,8 @@ def build_project(data: dict, stem="untitled", strict=True) -> Project:
         "seed": int(settings.get("seed", "number", 1)),
         "loss_modes": int(settings.get("loss_modes", "number", 0)) or None,
         "flow_noise": settings.get("flow_noise", "number", 1.0, 0),
+        "engine_noise": settings.get("engine_noise", "number", 1.0, 0),
+        "shell_noise": settings.get("shell_noise", "number", 1.0, 0),
         "mixing": settings.flag("turbulent_mixing", True),
         "duration": settings.get("duration", "time", 0.0),
         "warmup": settings.get("warmup", "time", -1.0),

@@ -101,9 +101,9 @@ NCI = 12
  CF_KM, CF_KT, CF_TUMB, CF_UP, CF_SPM,  # mean-flow and turbulence energy per kg, tumble, u', mean piston speed
  CF_KNOCKC, CF_MEND, CF_POSC, CF_VOSC, CF_RETARD, CF_KSTEP,  # end-gas burn, pressure ringing, knock control
  CF_SOI, CF_DOI, CF_PILOT, CF_PLEAD, CF_LAMBDA, CF_OCT, CF_FRAC, CF_PREMIX,  # injection
- CF_QHEAD, CF_QPIST, CF_QLIN, CF_SIDE, CF_SLAP, CF_MREC, CF_MSTART, CF_CREV, CF_FUELB, CF_CA10, CF_CA90, CF_CA10O, CF_CA90O,
- CF_UPIGN, CF_TSHARE, CF_BURNED, CF_QNOW) = range(108)
-NCF = 108  # CF_TSHARE: share of the inflow's energy that the ports turn into tumble; BURNED: share of this
+ CF_QHEAD, CF_QPIST, CF_QLIN, CF_SIDE, CF_SLAP, CF_MREC, CF_MSTART, CF_CREV, CF_FUELB, CF_CA10, CF_CA90, CF_CA10O, CF_CA90O, CF_TCOOL, CF_RHEAD, CF_RPIST, CF_RLIN,
+ CF_UPIGN, CF_TSHARE, CF_BURNED, CF_QNOW) = range(112)
+NCF = 112  # CF_TSHARE: share of the inflow's energy that the ports turn into tumble; BURNED: share of this
 # cycle's fuel burned so far; QNOW: heat flow to the walls, W
 (B_NONE, B_WIEBE, B_FLAME, B_DIESEL) = range(4)
 

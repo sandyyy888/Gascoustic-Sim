@@ -101,6 +101,7 @@ class Network:
         self.cylinders: list[dict] = []
         self.perforations: list[dict] = []
         self.probes: list[dict] = []
+        self.hidden: list[dict] = []  # measuring points of the program itself, for example inside mufflers
         self.controls: dict[str, dict] = {}
         self.crank: dict | None = None  # settings of the main shaft (X_... columns) and of live inputs (U_...)
         self.shafts: list[dict] = []  # further shafts, X_... columns
@@ -573,6 +574,8 @@ class Network:
             if bore > 0:  # first cross mode of the bore rings when it knocks; reciprocating mass by size
                 cf[c, L.CF_KNOCKC] = cf[c, L.CF_KNOCKC] or 1.84 * 950.0 / (math.pi * bore)
                 cf[c, L.CF_MREC] = cf[c, L.CF_MREC] or 0.55 * (bore / 0.086) ** 2.7
+                for k, area in ((L.CF_RHEAD, cf[c, L.CF_AHEAD]), (L.CF_RPIST, cf[c, L.CF_APIST]), (L.CF_RLIN, math.pi * bore * cf[c, L.CF_VDISP] / max(cf[c, L.CF_AP], 1e-9))):
+                    cf[c, k] /= max(area, 1e-9)  # given per area, used per wall
             a = (-cf[c, L.CF_PHASE]) % cf[c, L.CF_PERIOD]
             cf[c, L.CF_THPREV] = cf[c, L.CF_ANG] = a
         if self.crank:

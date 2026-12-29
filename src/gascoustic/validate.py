@@ -353,6 +353,193 @@ def _r26b():
     return [Row("torque at 6500 rpm", a["torque"], 608, 0.15, "Nm"), Row("power at 9000 rpm", b["power"] / 1e3, 515, 0.15, "kW")]
 
 
+# --- parts of the workbench ------------------------------------------------------------------------------
+def modal_loss(f, length, width, height, inlet, outlet, a, rho, c, modes=14):
+    """Exact transmission loss of a box between two square ducts of side a, whose ends push like stiff
+    pistons: the sound field as a sum over all cross modes. inlet and outlet: (y, z) from the centre."""
+    k = 2 * np.pi * f / c * (1 - 1e-5j)
+    A, z11, z12, z22 = a * a, 0, 0, 0
+
+    def mean(m, n, q):
+        one = lambda m, y, S: math.cos(m * math.pi * (y + S / 2) / S) * np.sinc(m * a / (2 * S))  # noqa: E731
+        return one(m, q[0], width) * one(n, q[1], height)
+
+    for m in range(modes):
+        for n in range(modes):
+            e = (1 if m == 0 else 2) * (1 if n == 0 else 2)
+            kx = np.sqrt(k * k - (m * np.pi / width) ** 2 - (n * np.pi / height) ** 2 + 0j)
+            b, p, q = rho * c * k / kx * e / (width * height), mean(m, n, inlet), mean(m, n, outlet)
+            t, s = np.tan(kx * length), np.sin(kx * length)
+            z11, z22, z12 = z11 - 1j * b / t * p * p, z22 - 1j * b / t * q * q, z12 - 1j * b / s * p * q
+    z = rho * c / A
+    u2 = -z12 / (z22 + z)
+    return 20 * np.log10(np.abs(0.5 * (z11 + z12 * u2 + z) / (z * u2)))
+
+
+@check("box3d", "Muffler in three dimensions with offset pipes", "exact sum over the cross modes of the box; plane-wave theory is 15 dB off here")
+def _box3d():
+    from .net.network import End
+    from .parts.chamber3d import Box
+
+    size, inlet, outlet, a, rate = (0.3, 0.2, 0.16), (-0.05, -0.04), (0.05, 0.04), 0.045, 24000.0
+    d, T, LL = 2 * a / math.sqrt(math.pi), 293.15, 12.0
+    net = Network(T=T)
+    net.turbulence = False
+    box = Box(*size, "box", 0.02, {"in": (*inlet, 0.0, d, False), "out": (*outlet, 0.0, d, True)})
+    net.node("box", "volume", V=box.volume)
+    net.chambers.append({"node": "box", "iv": box.iv, "faces": box.faces, "props": box.props})
+    still = dict(diameter=d, length=LL, friction=0, acoustic_loss=0)
+    net.pipe("a", End("ambient", radiation="none"), End("box", window=(0, tuple(box.windows["in"]))), init={"p": [(0, 101325.0), (9.96, 101325.0), (10.0, 101425.0), (10.04, 101325.0), (LL, 101325.0)]}, **still)
+    net.pipe("b", End("box", window=(0, tuple(box.windows["out"]))), End("ambient", radiation="none"), **still)
+    net.probe("i", pipe="a", x=11.0)
+    net.probe("t", pipe="b", x=1.5)
+    s = net.build(rate)
+    c, n = float(net.fluid.sound_speed(T)), 1 << 15
+    rho = 101325 / (287.05 * T)
+    r = s.run(20.0 / c)
+    f = np.fft.rfftfreq(n, 1 / rate)
+    wave = lambda q: np.abs(np.fft.rfft((q[:, 0] - 101325 + rho * c * q[:, 3]) / 2, n))  # noqa: E731
+    tl = 20 * np.log10(wave(r.probes["i"]) / wave(r.probes["t"]))
+    ex = modal_loss(np.maximum(f, 1.0), *size, inlet, outlet, a, rho, c)
+    rows = [Row(f"transmission loss at {q} Hz", float(tl[np.argmin(abs(f - q))]), float(ex[np.argmin(abs(f - q))]), 1.0, "dB", 1.0) for q in (200, 400, 600, 1000)]
+    m = (f > 50) & (f < 1100) & (ex < 40)
+    return rows + [Row("middle error from 50 to 1100 Hz", float(np.median(np.abs(tl - ex)[m])), 0.0, 1.0, "dB", 1.0)]
+
+
+@check("compressor", "Compressor map from wheel size alone", "published maps of two Garrett turbochargers (GT1544, GT3076R), 13 points read off; the model's constants were fitted to these maps")
+def _compressor():
+    from .parts import maps
+
+    lb, T0, p0 = 0.0075598728, 302.8, 96180.0
+    data = {(0.0439, 0.75): {110000: ((3.9, 1.39), (5.9, 1.34)), 150000: ((5.6, 1.79), (8.9, 1.67)), 190000: ((8.9, 2.35), (12.3, 2.11))},
+            (0.0762, 0.77): {55864: ((11.2, 1.36),), 85564: ((19.6, 1.93), (30.9, 1.80)), 115226: ((35.9, 2.87), (46.3, 2.55)), 144956: ((44.5, 3.89), (52.2, 3.43))}}
+    rows, err = [], []
+    for (D, eta), speeds in data.items():
+        line = maps.characteristic(D, D * math.sqrt(0.56), eta, 35.0, T0, p0)
+        for n, pts in speeds.items():
+            for m, want in pts:
+                got = float(maps.pressure_ratio(np.array([m * lb]), *line(n * math.pi / 30 * D / 2))[0])
+                err.append(got / want - 1)
+        rows.append(Row(f"{D * 1e3:.0f} mm wheel, {n} rpm: pressure ratio", got, want, 0.05))
+    return rows + [Row("mean error of all points", float(np.sqrt(np.mean(np.square(err)))) * 100, 0.0, 3.0, "%", 1.0)]
+
+
+def _duct_noise(D, U, CL, T=293.15, rate=48000.0, LL=25.0, seeds=3):
+    """Sound power (dB) that a perforated plate or throttle with loss factor CL sends down a duct."""
+    from .net import layout as LA
+    from .net.network import End
+
+    A, p, power = math.pi / 4 * D * D, 101325.0, []
+    rho, c = p / (287.05 * T), math.sqrt(1.4 * 287.05 * T)
+    free, dp = 1 / (1 + math.sqrt(CL)), CL * 0.5 * rho * U * U
+    for seed in range(seeds):
+        net = Network(p=p, T=T)
+        net.flow_noise, net.pipe_noise = 1.0, 0.0
+        net.node("hi", "atmosphere", p=p + dp + 0.5 * rho * U * U, T=T)
+        net.node("lo", "atmosphere", p=p, T=T)
+        net.node("a", "junction"), net.node("b", "junction")
+        net.pipe("up", End("hi", loss=0.0, radiation="none"), "a", length=LL, diameter=D, friction=0.0, init={"u": U, "p": p + dp})
+        net.pipe("dn", "b", End("lo", radiation="none"), length=LL, diameter=D, friction=0.0, init={"u": U, "p": p})
+        net.neck("plate", "a", "b", area=A * free, length=0.01, cd=1 / math.sqrt(CL) / free, duct=A)
+        net.probe("d", pipe="dn", x=2.0)
+        s = net.build(rate, seed=seed + 1)
+        s.model.necks_f[0, LA.KF_MDOT] = rho * U * A
+        s.run(0.03)
+        P = s.run(1.8 * (LL - 2) / c - 0.03).probes["d"]
+        x = (P[:, 0] + rho * c * P[:, 3]) / 2
+        X = np.fft.rfft((x - x.mean()) * np.hanning(len(x))) / (len(x) * 0.5)
+        power.append((0.5 * np.abs(X) ** 2 / 1.5)[np.fft.rfftfreq(len(x), 1 / rate) > 40].sum() * A / (rho * c))
+    return 10 * math.log10(np.mean(power) / 1e-12)
+
+
+@check("flownoise", "Noise of flow through constrictions and out of pipes", "Nelson and Morfey (1981) for ducts; ANOPP/SAE ARP876 for free jets")
+def _flownoise():
+    from .audio.mic import _jet_noise
+
+    rows = [Row("plate in a 200 mm duct, 10 m/s: sound power", _duct_noise(0.2, 10.0, 4.0), 74.5, 3.0, "dB", 1.0), Row("throttle in a 60 mm pipe, 25 m/s: sound power", _duct_noise(0.06, 25.0, 10.0), 89.5, 4.0, "dB", 1.0)]
+    for name, u, rho, want in (("cold jet, 137 m/s", 137.3, 1.204, 94.9), ("jet of 800 K, 137 m/s", 137.3, 0.4412, 98.8), ("jet of 800 K, 300 m/s", 300.0, 0.4412, 120.8)):
+        n, out = 200000, np.zeros(200000)
+        _jet_noise(np.full(n, u), np.full(n, rho), 0.05, 1.204, 343.2, 1 / 48000, np.random.default_rng(1).standard_normal(n), np.zeros(2), out)
+        rows.append(Row(f"{name}, 50 mm: sound power", 10 * math.log10(np.mean(out**2) * 4 * math.pi / (1.204 * 343.2) / 1e-12), want, 1.0, "dB", 1.0))
+    return rows
+
+
+@check("block", "Sound of the engine block at 1 m", "Lalor, Grover and Priede (1980), petrol engine 91 x 77 mm; valve seating speeds from the literature")
+def _block():
+    from .audio.body import Body
+    from .audio.signal import spl_a
+    from .config import load
+    from .net import layout as LA
+    from .session import Session
+
+    rows = []
+    for rpm, want in ((1000.0, 75.0), (3000.0, 90.0)):
+        s = Session(load("i4_2.0"), 48000.0)
+        s.sim.set("rpm", rpm, now=True)
+        s.sim.model.crank[0, LA.X_OMEGA] = rpm * math.pi / 30
+        s.warm_up()
+        r = s.sim.run(0.4)
+        rows.append(Row(f"level at {rpm:.0f} rpm", spl_a(Body(48000.0)(r.mech)[2000:], 48000.0), want, 4.0, "dB(A)", 1.0))
+        if rpm == 1000.0:
+            v = s.sim.model.valves_f[s.sim.model.valves_i[:, LA.VI_DYN] == 1, LA.VF_VSEAT]
+            rows.append(Row("valves touch down at 1000 rpm", float(v.max()), 0.06, 0.05, "m/s", 1.0))
+    return rows
+
+
+@check("drivepast", "Pitch of a horn that passes a microphone", "Doppler's law")
+def _drivepast():
+    from .audio.mic import Listener, make_microphone
+
+    rate, v, f0 = 48000.0, 30.0, 1000.0
+    src = [{"area": 1e-4, "rho": 1.2, "c": 343.2, "kind": "none", "label": "horn"}]
+    mic = make_microphone("m", [0.0, 5.0, 0.0], {0: ([0.0, 0.0, 0.0], [1, 0, 0])}, src)
+    mic.speed, mic.distance = v, 5.0
+    hear = Listener(src, [mic], rate, 0.0)
+    run = hear._run(mic)
+    n = int(2 * run / v * rate)
+    q = np.zeros((1, n, 4))
+    q[0, :, 0] = 1e-3 * np.sin(2 * np.pi * f0 * np.arange(n) / rate)
+    y = np.concatenate([hear.process(q[:, i:i + 480])[0] for i in range(0, n, 480)])
+
+    def pitch(z):
+        X = np.abs(np.fft.rfft(z * np.hanning(len(z)), 1 << 19))
+        return np.fft.rfftfreq(1 << 19, 1 / rate)[np.argmax(X)]
+
+    k, w = int(0.25 * n), int(0.05 * rate)
+    seen = lambda i: v * i / rate - run  # noqa: E731  where the car is when the sound arrives
+    law = lambda i: f0 / (1 + v / 343.2 * _cos_sent(seen(i), 5.0, v / 343.2))  # noqa: E731
+    return [Row("coming closer", pitch(y[k - w:k + w]), law(k), 2e-3, "Hz"), Row("going away", pitch(y[n - k - w:n - k + w]), law(n - k), 2e-3, "Hz")]
+
+
+def _cos_sent(x, side, m):
+    """Cosine between travel and the line from the listener, at the moment the sound was sent."""
+    r = (-m * x + math.sqrt(m * m * x * x + (1 - m * m) * (x * x + side * side))) / (1 - m * m)
+    return (x - m * r) / r
+
+
+@check("turbo", "Turbocharged engine in balance", "conservation of energy on the turbo shaft; typical figures of 2.0 litre turbo engines")
+def _turbo():
+    from .config import build_project
+    from .net import layout as LA
+    from .parts.text import wizard
+    from .session import Session
+
+    s = Session(build_project(wizard({"induction": "turbo"})), 24000.0)
+    m = s.sim.model
+    s.sim.set("rpm", 4000.0, now=True)
+    m.crank[0, LA.X_OMEGA] = 4000 * math.pi / 30
+    s.warm_up()
+    s.run(2.0)
+    P = []
+    for _ in range(1440):
+        s.sim.run(frames=1)
+        P.append(m.turbo_f[:, LA.TF_TORQUE] * m.turbo_f[:, LA.TF_SPEED])
+    P, e = np.mean(P, 0), s.engine()
+    made, used = max(P.max(), 1.0), -P.min()
+    return [Row("work of the turbine against the compressor", made / used, 1.0, 0.03), Row("compressor work", used / 1e3, 11.0, 0.4, "kW"), Row("mean effective pressure at 4000 rpm", e["bmep"] / 1e5, 20.0, 0.2, "bar"),
+            Row("fuel consumption", e["bsfc"], 265.0, 0.12, "g/kWh")]
+
+
 # --- instruments ----------------------------------------------------------------------------------------
 @check("flute", "Flute played at A4", "equal temperament, 440 Hz")
 def _flute():

@@ -87,7 +87,14 @@ class Session:
         self.rate = float(sim_rate or project.settings["sim_rate"])
         self.sim = project.net.build(self.rate, project.settings["cfl"], project.settings["seed"])
         self.mics = project.microphones(self.sim.sources)
-        self.listener = Listener(self.sim.sources, self.mics, self.rate, project.settings["flow_noise"], project.settings["seed"])
+        opt = project.settings
+        body, shells = None, {}
+        if project.built:
+            from .audio.body import Body, Shell
+
+            body = Body(self.rate, opt["engine_noise"]) if project.kind == "engine" and opt["engine_noise"] > 0 else None
+            shells = {q["id"]: Shell(q["id"], *q["shell"], self.rate, opt["shell_noise"]) for q in self.net.hidden if opt["shell_noise"] > 0}
+        self.listener = Listener(self.sim.sources, self.mics, self.rate, opt["flow_noise"], opt["seed"], body, shells)
         self.auto = [[t, c, v, over, None] for t, c, v, over in project.automation]
         self.program = project.built.program if project.built else None
         self.next_program = 0.0
@@ -107,7 +114,7 @@ class Session:
                 a[4] = "done"
 
     def _block(self, r):
-        return Block(self.rate, r.t, self.listener.process(r.sources), r.probes, r.sources, r.crank, r.snaps, r.mech)
+        return Block(self.rate, r.t, self.listener.process(r.sources, r.mech, r.probes), r.probes, r.sources, r.crank, r.snaps, r.mech)
 
     def _control(self):
         """Run the control blocks when they are due."""

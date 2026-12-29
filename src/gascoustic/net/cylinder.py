@@ -490,6 +490,13 @@ def chambers(m, dt):
             cf[c, CF_PMAX], cf[c, CF_PMAXACC] = cf[c, CF_PMAXACC], 0.0
             cf[c, CF_TMAX], cf[c, CF_TMAXACC] = cf[c, CF_TMAXACC], 0.0
             cf[c, CF_QW], cf[c, CF_QWACC] = cf[c, CF_QWACC], 0.0
+            if cf[c, CF_TCOOL] > 0.0 and rot >= 0:  # walls settle where the heat flows on to coolant and oil as fast as it arrives
+                time = max(per * DEG / max(cr[rot, X_OMEGA] * abs(cf[c, CF_RATIO]), 1.0), 1e-4)
+                g = min(time / 0.4, 0.5)  # a real engine takes a minute; here it goes faster so that you need not wait
+                cf[c, CF_THEAD] += g * (cf[c, CF_TCOOL] + cf[c, CF_RHEAD] * cf[c, CF_QHEAD] / time - cf[c, CF_THEAD])
+                cf[c, CF_TPIST] += g * (cf[c, CF_TCOOL] + cf[c, CF_RPIST] * cf[c, CF_QPIST] / time - cf[c, CF_TPIST])
+                cf[c, CF_TLINER] += g * (cf[c, CF_TCOOL] + cf[c, CF_RLIN] * cf[c, CF_QLIN] / time - cf[c, CF_TLINER])
+            cf[c, CF_QHEAD] = cf[c, CF_QPIST] = cf[c, CF_QLIN] = 0.0
             cf[c, CF_CA50OUT], cf[c, CF_CA10O], cf[c, CF_CA90O] = cf[c, CF_CA50], cf[c, CF_CA10], cf[c, CF_CA90]
             cf[c, CF_KNOCKOUT] = cf[c, CF_KNOCK]
             cf[c, CF_TEXH] = nf[n, NF_T]
