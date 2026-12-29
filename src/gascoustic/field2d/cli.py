@@ -34,13 +34,15 @@ def render_field(project, args):
     if s.backend_note:
         print("  " + s.backend_note)
     frames = 240
-    T, S, rng, t0 = [], [], None, time.time()
+    T, S, rng, t0, forces = [], [], None, time.time(), []
     zoom = max(1, round(1100 / s.nx))
     show = Progress()
     for k in range(frames):
         t, o = s.advance(seconds / frames)
         T.append(t)
         S.append(o)
+        if s.force_box:
+            forces.append((s.t, *s.force(*s.force_box)))
         a, (div, unit, title) = s.image()
         rng = auto_range(a, div, rng, s.view)
         rgb = to_rgb(to_index(a, *rng), s.view)
@@ -56,6 +58,9 @@ def render_field(project, args):
             print(f"  {out / 'field.mp4'}")
     else:
         print(f"  {frames} images in {out} (install ffmpeg to get a video)")
+    if forces:
+        np.savetxt(out / "forces.csv", forces, delimiter=",", header="time_s,pressure_x_N_per_m,pressure_y_N_per_m,friction_x_N_per_m,friction_y_N_per_m", comments="", fmt="%.7g", encoding="utf-8")
+        print(f"  {out / 'forces.csv'}")
     if s.probes:
         t, o = np.concatenate(T), np.concatenate(S)
         cols, names = [], []

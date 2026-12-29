@@ -2,7 +2,7 @@
 import { FONT, MAPS, PROBE_DARK, chipInk, fit, num } from './palette.js';
 
 const FIELD = '#24282b', EDGE = '#a3adb0', INK = '#e6eaea', INK2 = '#a3adb0';
-const MAP = { pressure: 'p', velocity: 'v', vorticity: 'p', schlieren: 's', temperature: 'T', dye: 'y' };
+const MAP = { pressure: 'p', velocity: 'v', mach: 'v', vorticity: 'p', schlieren: 's', temperature: 'T', dye: 'y' };
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const rgb = (c) => (c[0] === '#' ? [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)) : c.match(/\d+/g).map(Number));
 const word = (c) => { const [r, g, b] = rgb(c); return (255 << 24) | (b << 16) | (g << 8) | r; };

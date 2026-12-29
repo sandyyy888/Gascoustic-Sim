@@ -233,7 +233,7 @@ class FieldLive:
     # --- describing it to the browser -----------------------------------------------------------------
     def announce(self, live, project, text):
         s = self.sim
-        names = {"pressure": "Pressure", "velocity": "Speed", "vorticity": "Rotation", "schlieren": "Schlieren", "temperature": "Temperature", "dye": "Source gas"}
+        names = {"pressure": "Pressure", "velocity": "Speed", "mach": "Mach", "vorticity": "Rotation", "schlieren": "Schlieren", "temperature": "Temperature", "dye": "Source gas"}
         live.send({"type": "project", "name": project.name, "description": project.description, "kind": "field", "text": text, "source": live.source,
                    "meta": {}, "notes": [], "score": [], "mics": [], "gases": [], "quantities": list(PROBE_QUANTITIES), "listen": list(live.listen),
                    "rate": 0, "detail": "auto", "window": SHOWN * 1e3,

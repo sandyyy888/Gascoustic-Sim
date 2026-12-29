@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from ..units import ConfigError, Spec, parse
-from .gases import FieldGas
+from .gases import SU1, FieldGas
 from .geometry import Walls, line_distance, polygon_distance
 
 BROKEN = "The 2D solution broke down. Try smaller cells or a gentler source."
@@ -202,6 +202,13 @@ class FieldSim:
             w.done()
         self.view = s.choice("show", tuple(VIEWS), "pressure")
         self.duration = s.get("duration", "time", 0.0)
+        self.force_box = None  # write the force on the walls in this box to forces.csv
+        if s.has("force"):
+            w = s.sub("force")
+            self.force_box = w.list("x", "length", 2), w.list("y", "length", 2)
+            w.done()
+            if self.axisymmetric:
+                raise ConfigError("field.force only works without 'axisymmetric: true'")
         s.done()
         self.t, self.steps = 0.0, 0
         self._U0 = U
@@ -312,7 +319,14 @@ class FieldSim:
         self.cells, self.mask = cells, m
         U = np.array(self.backend.download(), float)
         U[:, opened | (m == 1)] = 0.0
-        self.backend.set_mask()
+        if self.backend.name == "GPU" and len(cells.table):  # slanted walls need the processor
+            from .cpu import CpuBackend
+
+            speed, self.backend_note = self.backend.speed, "On the processor since a slanted wall was drawn"
+            self.backend = CpuBackend(self)
+            self.backend.speed = speed
+        else:
+            self.backend.set_mask()
         self.backend.upload(U)
         self.backend.speed = max(self.backend.speed, self._max_speed(U))
 
@@ -411,6 +425,20 @@ class FieldSim:
             return self.gas.temperature(rho, self.p0 + dp, U[:, 4] / rho)
         return {"sound": dp, "pressure": self.p0 + dp, "density": rho, "velocity": np.hypot(u, v), "velocity_x": u, "velocity_y": v}[quantity]
 
+    def force(self, x=(-math.inf, math.inf), y=(-math.inf, math.inf)):
+        """Force of the gas on all walls inside a box, in newtons per metre of depth: (pressure x, pressure y,
+        friction x, friction y). Not meaningful for rings around an axis."""
+        c, (rho, u, v, dp, share) = self.cells, self.primitives()
+        inside = (self.mask != 1) & ((self.x >= x[0]) & (self.x <= x[1])) & ((self.y >= y[0]) & (self.y <= y[1]))[:, None]
+        nx, ny = c.ax[:, 1:] - c.ax[:, :-1], c.ay[1:] - c.ay[:-1]  # wall area seen by each cell, towards the gas
+        T = self.gas.temperature(rho, self.p0 + dp, share)
+        t = T / self.T0
+        mu = self.mu * t**1.5 * (1 + self.gas.table[SU1]) / (t + self.gas.table[SU1])
+        px, py = -(dp * nx * inside).sum() * self.dx, -(dp * ny * inside).sum() * self.dx
+        if self.slip:
+            return px, py, 0.0, 0.0
+        return px, py, (mu * u * c.wu * c.vol * inside).sum(), (mu * v * c.wv * c.vol * inside).sum()
+
     def image(self, view=None):
         """2D array to display, with walls as NaN, and whether zero is the natural centre."""
         view = view or self.view
@@ -419,6 +447,8 @@ class FieldSim:
             a = dp
         elif view == "velocity":
             a = np.hypot(u, v)
+        elif view == "mach":
+            a = np.hypot(u, v) / self.gas.sound_speed(rho, self.p0 + dp, y)
         elif view == "vorticity":
             a = np.gradient(v, self.dx, axis=1) - np.gradient(u, self.dx, axis=0)
         elif view == "schlieren":
@@ -433,7 +463,7 @@ class FieldSim:
 
 
 # view name -> (diverging?, unit, title)
-VIEWS = {"pressure": (True, "Pa", "Pressure against ambient"), "velocity": (False, "m/s", "Speed of the gas"),
+VIEWS = {"pressure": (True, "Pa", "Pressure against ambient"), "velocity": (False, "m/s", "Speed of the gas"), "mach": (False, "", "Mach number"),
          "vorticity": (True, "1/s", "Rotation (vorticity)"), "schlieren": (False, "kg/m⁴", "Density gradient (schlieren)"),
          "temperature": (False, "K", "Temperature"), "dye": (False, "", "Gas from the source")}
 PROBE_QUANTITIES = ("sound", "pressure", "velocity", "temperature", "density", "velocity_x", "velocity_y")
