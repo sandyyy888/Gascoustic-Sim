@@ -96,3 +96,33 @@ pipes; role names a region of the symbol such as `in`, `core`, `shell`, `chamber
 Capture (binary type 2): header as before plus `valves` and `rotors` (counts); after the node block come
 `valve lift [snaps, valves]` (0..1 of the largest opening) and `rotor angle [snaps, rotors]` in degrees, both
 float32, then the probe traces.
+
+### Additions made for the window
+
+* `model` carries `drawing: true` when only the drawing, names or probes changed: no rebuild is needed.
+  `at`, `turn`, `flip`, `size`, `label`, `via` and `locked` never change the physics, except the places of
+  junctions with `angles: drawn` and of the pipes at them.
+* Model keys that only concern the drawing: `comments: [{at: [x, y], text}]` and `locked: true` of a part.
+* A sensor or probe may be linked to a part as a whole: `[sensor1.tip, crank]`.
+* `probe_add` may bring its own `id` and `label`. The window has already entered the probe in its model.
+* Window to server also: `text` (answer: `text` with the description as YAML) and `apply` with `text`
+  (answer: `model` with `edit: "Edit text"`, which the window keeps as one step for undo, or `error`).
+* Server to window also: `saved {name}` after `save`; `error` with `code: "exists"` and `name` when the name is
+  taken and `overwrite` is false; `projects {items: [{name, changed, source}], folder}`.
+* After `model` and `param` messages the server does not send `model` back, only `project`, `bound`, `probes`,
+  `controls`, `problems` and `ready`.
+* `project.engine` is true when there are cylinders or rotors; `project.kind` is `model` or `field`.
+* `presets` items may have a `description`; its first sentence is shown under the name.
+* `wizard` `spec`: `name`, `kind` (four-stroke, two-stroke, rotary), `cylinders`, `layout` (inline, v, flat), `angle`,
+  `bore`, `stroke`, `compression_ratio`, `valves`, `fuel`, `induction` (natural, turbo, blower), `exhaust` (street, sport,
+  open), `redline`. Quantities are text with units.
+* `bound.pipes[id].cells`: `[[start, n], ...]`, in order along the pipe. `bound.parts[id].area`: largest opening
+  in m2; `valves` in a capture hold the open area.
+* Probe items: `at: {pipe, x}` or `{part}`, `unit` as the SI unit of the streamed values.
+* Capture header: `fields` (default `["p", "T", "u", "y"]`; a fifth, `"k"`, is the turbulence) and `node_fields`. The
+  probe traces at the end are gone: the stream (type 5) brings them.
+
+The window is made of `app.js` (shell, messages, menus), `model.js` (document, undo, connection rules), `route.js`
+(geometry), `canvas.js` (drawing board), `symbols.js`, `live.js` (captures as colours), `library.js` (parts, tree),
+`inspector.js` (settings, tables), `console.js` (sound, controls, figures), `dialogs.js`, `ui.js`, `units.js` and the graphs in
+`scopes.js`, `scope-engine.js`, `scope-worker.js`. `tools/mock_window.py` serves it with invented data.
