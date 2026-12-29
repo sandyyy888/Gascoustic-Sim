@@ -48,7 +48,7 @@ export class LiveData {
   get ready() { return !!(this.now && this.bound && this.shown); }
   pipe(id) { return this.ready ? this.bound.pipes?.[id] || null : null; }
   pipeColour(b, f) { const q = Q[this.by]; if (q >= this.cap.nq) return null; const u = f * b.n - 0.5, i = Math.max(0, Math.min(b.n - 1, Math.floor(u))), j = Math.min(b.n - 1, i + 1), t = Math.max(0, Math.min(1, u - i)); const at = (k) => (b.index ? b.index[k] : b.start + k); return this.colour(this.cell(q, at(i)) * (1 - t) + this.cell(q, at(j)) * t); }
-  nodeColour(n, chamber) { const by = this.by === 'u' || this.by === 'k' ? 'p' : this.by, q = { p: 0, T: 1, y: 2 }[by]; return n == null || n >= this.cap.nodes ? null : this.colour(this.node(q, n), chamber, by); }
+  nodeColour(n, chamber) { const by = this.by; if (by === 'u' || by === 'k') return null; /* a chamber has no speed along a pipe: it stays plain */ const q = { p: 0, T: 1, y: 2 }[by]; return n == null || n >= this.cap.nodes ? null : this.colour(this.node(q, n), chamber, by); }
 
   // The view of one part, as `context()` in symbols.js wants it.
   of(id, type) {

@@ -14,6 +14,7 @@ import struct
 import threading
 import time
 import traceback
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -29,8 +30,9 @@ from ..parts.text import to_yaml, wizard
 from ..session import SI, UNITS, Session
 
 AUDIO_RATE = 48000
-RATES = (12000, 14000, 16000, 18000, 20000, 22000, 24000, 26000, 28000, 32000, 36000, 40000, 44000, 48000, 64000, 96000)
+RATES = (8000, 10000, 12000, 14000, 16000, 18000, 20000, 22000, 24000, 26000, 28000, 32000, 36000, 40000, 44000, 48000, 64000, 96000)
 MSG_AUDIO, MSG_CAPTURE, MSG_FIELD, MSG_STREAM = 1, 2, 4, 5
+BUSY = 0.65  # share of the time the simulation may take on this computer; the rest is reserve
 BLOCK = 0.005  # simulated seconds per message: 200 fresh sets of data per second
 MAP_EVERY = 1.0  # seconds between captures for the machine view
 FIGURES = ("rpm", "torque", "power", "ve", "pmax", "bmep", "spark", "bsfc", "misfires", "knock")
@@ -69,6 +71,41 @@ class AutoLevel:
         return np.tanh(x / self.env * 0.6)
 
 
+class Beside(threading.Thread):
+    """Does the work after the solver in a second thread, in order. The solver only waits when this falls behind."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.jobs, self.failed = queue.Queue(maxsize=4), None
+        self.start()
+
+    def run(self):
+        while True:
+            f, a = self.jobs.get()
+            try:
+                if self.failed is None:
+                    f(*a)
+            except Exception as e:
+                traceback.print_exc()
+                self.failed = e
+            finally:
+                self.jobs.task_done()
+
+    def put(self, f, *a):
+        self.check()
+        self.jobs.put((f, a))
+
+    def wait(self):
+        """Until everything handed over is done."""
+        self.jobs.join()
+        self.check()
+
+    def check(self):
+        if self.failed is not None:
+            e, self.failed = self.failed, None
+            raise e
+
+
 class Live(threading.Thread):
     def __init__(self, send):
         super().__init__(daemon=True, name="simulation")
@@ -85,6 +122,8 @@ class Live(threading.Thread):
         self.window = 0.020
         self.listen = ("mic", 0)
         self.lead = 0.22
+        self.beside = Beside()
+        self.todo = deque()
         self.quit = False
         self.job = None
         self.last_capture = self.cap = None
@@ -125,9 +164,16 @@ class Live(threading.Thread):
     def _commands(self):
         while True:
             try:
-                c = self.q.get_nowait()
+                while True:
+                    self.todo.append(self.q.get_nowait())
             except queue.Empty:
+                pass
+            if not self.todo:
                 return
+            c = self.todo.popleft()
+            if self.todo and same_target(c, self.todo[0]):
+                continue  # a slider on the move: only the newest value counts
+            self.beside.wait()  # nothing in flight while something changes
             try:
                 name = c.pop("cmd")
                 (self.open_file if name == "file" else getattr(self, "do_" + name))(**c)
@@ -349,7 +395,7 @@ class Live(threading.Thread):
             self.send({"type": "busy", "text": "First start: compiling the solver for this computer (one or two minutes, only once)"})
         if rate is None:
             rate = old.rate if old is not None else self._pick_rate(project)
-        new = Session(project, rate)
+        new = Session(project, rate, live=True)
         Live._compiled = True
         if old is not None:  # after an edit: start from the state the machine is in
             carry_over(old, new)
@@ -364,16 +410,23 @@ class Live(threading.Thread):
         """Finest grid this computer can run in real time with some headroom."""
         if self.detail != "auto":
             return float(self.detail)
-        s = Session(build_project(project.raw, project.name), 24000.0)
-        s.sim.run(frames=8)
-        s.run(0.12)
-        t = time.perf_counter()
-        s.run(0.12)
-        cost = (time.perf_counter() - t) / 0.12  # seconds of work per simulated second at 24 kHz
-        Live._compiled = True
-        want = 24000 * math.sqrt(0.70 / max(cost, 1e-3))  # work grows with the square of the rate
-        best = [r for r in RATES if r <= want and r <= 48000]
-        return float(best[-1] if best else RATES[0])
+        rate, best = 24000.0, None
+        for _ in range(4):  # measure, do not guess: small models hardly get cheaper with a coarser grid
+            s = Session(build_project(project.raw, project.name), rate, live=True)
+            s.sim.run(frames=8)
+            s.run(0.05)
+            Live._compiled = True
+            t = time.perf_counter()
+            for _ in range(24):
+                s.advance(max(int(round(BLOCK * s.rate)), 1))
+            cost = (time.perf_counter() - t) / (24 * BLOCK) + 0.05  # seconds of work per simulated second
+            if cost <= BUSY:
+                best = rate
+            now = rate
+            rate = nearest(rate * (BUSY / cost) ** (0.5 if cost < BUSY else 0.75))
+            if best is not None and (rate <= best or cost > BUSY) or rate == now:
+                break
+        return float(best or rate)
 
     def _reset_stream(self):
         self.resample = Resampler(self.session.rate, AUDIO_RATE)
@@ -630,18 +683,26 @@ class Live(threading.Thread):
         if ahead < -0.5:  # too slow for a long time: do not try to catch up
             self.t0, self.sent = now, 0.0
         t = time.perf_counter()
-        block = self._capture(now)
-        el = time.perf_counter() - t
-        n = len(block.t)
-        self.work[0] = 0.99 * self.work[0] + el
-        self.work[1] = 0.99 * self.work[1] + n / s.rate
+        record, capture, figures = self._capture(now)
+        n = record.crank.shape[0]
         self.sent += n / s.rate
-        self._stream(block)
+        self.beside.put(self._finish, s, record, capture, figures)
+        el = time.perf_counter() - t
+        self.work[0] = 0.995 * self.work[0] + el
+        self.work[1] = 0.995 * self.work[1] + n / s.rate
         if now >= self.next_status:
             self.next_status = now + 0.25
             self._status()
 
-    def _stream(self, block):
+    def _finish(self, s, record, capture, figures):
+        """Second thread: sound and pictures from what the solver has just calculated."""
+        s.listener.only = self._microphone()
+        block = s.listen(record)
+        self._stream(block, figures)
+        if capture is not None:
+            self._collect(capture, block)
+
+    def _stream(self, block, e):
         """Everything the graphs and the loudspeaker need from one block."""
         s, x = self.session, self._listened(block)
         raw = self.zero(x, s.rate)
@@ -655,7 +716,6 @@ class Live(threading.Thread):
         head = {"na": int(y.size), "n": n // D, "rate": s.rate / D, "gen": self.gen, "t": round(float(block.t[-1]), 4),
                 "ids": [p["id"] for p in s.net.probes], "np": len(s.net.probes)}
         parts = [y, thin(raw)]
-        e = s.engine()
         if e:
             period = float(s.net.meta["period"])
             head |= {"angle": 1, "period": period, "v": [None if not math.isfinite(e[k]) else float(f"{e[k]:.6g}") for k in FIGURES]}
@@ -678,8 +738,15 @@ class Live(threading.Thread):
         if len(self.session.mics) == 0:
             pr = next(iter(block.probes), None)
             return block.probes[pr][:, 0] - self.session.net.p if pr else np.zeros(len(block.t))
+        return block.mics[self._microphone()]
+
+    def _microphone(self):
+        """Index of the microphone the user listens to; -1 while listening to a probe."""
+        kind, id = self.listen
+        if kind == "probe" or not self.session.mics:
+            return -1
         i = id if isinstance(id, int) else next((k for k, m in enumerate(self.session.mics) if m.id == id), 0)
-        return block.mics[min(i, len(self.session.mics) - 1)]
+        return min(i, len(self.session.mics) - 1)
 
     def _capture(self, now):
         """The next block. While a cycle is being captured for the machine view it also stores
@@ -692,23 +759,28 @@ class Live(threading.Thread):
             else:
                 n = int(s.rate * self.window)
             n = min(max(n, 32), int(0.5 * s.rate))
-            self.cap = {"n": n, "every": max(1, round(n / 90)), "got": 0, "cells": [], "nodes": [], "crank": [], "lifts": [], "angles": []}
+            self.cap = {"n": n, "every": max(1, round(n / 90)), "got": 0, "done": 0, "cells": [], "nodes": [], "crank": [], "lifts": [], "angles": []}
             self.next_capture = now + MAP_EVERY
         c = self.cap
         if c is None:
-            return s.run(frames / s.rate)
-        frames = max(1, round(frames / c["every"])) * c["every"]
-        block = s.capture(frames, c["every"])
+            record = s.advance(frames)
+        else:
+            frames = max(1, round(frames / c["every"])) * c["every"]
+            record = s.advance(frames, c["every"])
+            c["got"] += frames
+            if c["got"] >= c["n"]:
+                self.cap = None
+        return record, c, s.engine()
+
+    def _collect(self, c, block):
         c["cells"].append(block.snaps[0])
         c["nodes"].append(block.snaps[1])
         c["lifts"].append(block.snaps[2])
         c["angles"].append(block.snaps[3])
         c["crank"].append(block.crank[:: c["every"], 0])
-        c["got"] += frames
-        if c["got"] >= c["n"]:
-            self.cap = None
+        c["done"] += len(block.t)
+        if c["done"] >= c["n"]:
             self._send_capture(c)
-        return block
 
     def _send_capture(self, c):
         s = self.session
@@ -738,14 +810,26 @@ class Live(threading.Thread):
         now = time.monotonic()
         if speed < 1.0:
             self.slow_since = self.slow_since or now
-            if self.detail == "auto" and now - self.slow_since > 3.0 and s.rate > RATES[0]:
-                lower = [r for r in RATES if r < s.rate][-1]
+            if self.detail == "auto" and now - self.slow_since > 2.0 and s.rate > RATES[0]:
+                self.beside.wait()
+                lower = min(nearest(s.rate * (0.9 * speed) ** 0.75), [r for r in RATES if r < s.rate][-1])
                 self.send({"type": "busy", "text": "This computer needs a coarser grid for live sound; adjusting"})
                 self.project = build_project(copy.deepcopy(self.good), self.project.name)
                 self._build(self.project, float(lower), s)
                 self._announce()
         else:
             self.slow_since = None
+
+
+def same_target(a, b):
+    """Do two commands set the same thing, so that the first one is out of date?"""
+    keys = {"param": ("id", "key"), "set": ("name",), "window": (), "probe_move": ("id",)}.get(a.get("cmd"))
+    return keys is not None and a["cmd"] == b.get("cmd") and all(a.get(k) == b.get(k) for k in keys)
+
+
+def nearest(rate):
+    """The next lower level of detail on offer."""
+    return float(max([r for r in RATES if r <= min(rate, 48000)], default=RATES[0]))
 
 
 def carry_over(old: Session, new: Session):

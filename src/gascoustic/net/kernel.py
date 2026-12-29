@@ -14,6 +14,7 @@ from .openings import openings
 from .shafts import shafts
 
 COEFF_EVERY = 48  # frames between updates of the slowly varying wall coefficients
+NEAR = 0.98  # largest Courant number of a step; the scheme is stable up to 1, and steps beyond it are repeated
 PIPE_NOISE = 0.08  # about 160 eddies of 0.07 D share a cross-section; their pushes add up as 1/sqrt(160)
 
 
@@ -289,6 +290,7 @@ def run(m, nframes, fdt, cfl, mixing, nsc, turbulent, probe_out, src_out, crank_
     for k in range(m.necks_i.shape[0]):
         has_jet |= m.necks_i[k, K_KIND] == NK_JET
     steps = 0
+    near = max(cfl, NEAR) if cfl > 0.85 else cfl  # a smaller number was asked for on purpose
     for f in range(nframes):
         frame = int(m.diag[D_FRAME])
         for k in range(NU):  # controls glide to their targets in about 5 ms
@@ -305,7 +307,8 @@ def run(m, nframes, fdt, cfl, mixing, nsc, turbulent, probe_out, src_out, crank_
         rate = m.diag[D_RATE]
         nsub = 0
         while left > 1e-9 * fdt and nsub < 2000:
-            dt = left / max(1.0, ceil(left * rate / cfl - 1e-9))
+            # whole steps per sample: a sample that needs a trace more than one step gets one longer step, not two
+            dt = left / max(1.0, ceil(left * rate / near - 1e-9))
             rate = advance(m, dt, mixing, nsc, turbulent)
             if dt * rate > 1.0:  # rejected
                 rate *= 1.1

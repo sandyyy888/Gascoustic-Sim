@@ -54,7 +54,7 @@ Reference: exact solution of the Riemann problem (argon).
 | 10:1: position of the shock | 0.8988 m | 0.9005 m | -0.20 % | 0.5 % |
 | 10:1: mass and energy lost | 2.22e-16  | 0  | +2.2e-16 | 1e-12 |
 | 1000:1 at 3000 K: pressure behind the shock | 449.5 kPa | 449.6 kPa | -0.01 % | 0.2 % |
-| 1000:1 at 3000 K: speed behind the shock | 1,414 m/s | 1,415 m/s | -0.02 % | 0.2 % |
+| 1000:1 at 3000 K: speed behind the shock | 1,415 m/s | 1,415 m/s | -0.01 % | 0.2 % |
 | 1000:1 at 3000 K: position of the shock | 0.8888 m | 0.888 m | +0.08 % | 0.5 % |
 | 1000:1 at 3000 K: mass and energy lost | 4.44e-16  | 0  | +4.4e-16 | 1e-12 |
 
@@ -67,7 +67,7 @@ Reference: conservation laws; exact Riemann solution.
 | 1000 bar, 5000 K against 0.01 bar: shock position | 0.9988 m | 0.9579 m | +4.26 % | 5 % |
 | the same: mass and energy lost | 2.22e-16  | 0  | +2.2e-16 | 1e-12 |
 | tearing gas apart at Mach 3: lowest pressure is positive | 1  | 1  | +0.00 % | 0 % |
-| the same: mass lost | 2.22e-16  | 0  | +2.2e-16 | 1e-09 |
+| the same: mass lost | 0  | 0  | +0 | 1e-09 |
 
 ### Emptying a vessel through a choked hole
 
@@ -128,10 +128,10 @@ Reference: transmission loss 10 lg(1 + (m - 1/m)² sin²(kL)/4).
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| attenuation at 100 Hz | 12.63 dB | 12.62 dB | +0.00065 | 0.4 |
-| attenuation at 286 Hz | 18.1 dB | 18.1 dB | +0.00076 | 0.4 |
-| attenuation at 450 Hz | 14.07 dB | 14.07 dB | +0.00067 | 0.4 |
-| attenuation at 800 Hz | 17.66 dB | 17.65 dB | +0.0022 | 0.4 |
+| attenuation at 100 Hz | 12.63 dB | 12.62 dB | +0.00069 | 0.4 |
+| attenuation at 286 Hz | 18.1 dB | 18.1 dB | +0.00084 | 0.4 |
+| attenuation at 450 Hz | 14.07 dB | 14.07 dB | +0.00093 | 0.4 |
+| attenuation at 800 Hz | 17.65 dB | 17.65 dB | +0.0011 | 0.4 |
 
 ### Compression in a cylinder without heat loss
 
@@ -148,10 +148,10 @@ Reference: typical published ranges (Heywood; port-injected engines with 10-11:1
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| mean effective pressure | 12.5 bar | 12 bar | +4.15 % | 12 % |
-| fuel consumption | 253.6 g/kWh | 255 g/kWh | -0.56 % | 10 % |
-| volumetric efficiency | 97.89 % | 95 % | +3.05 % | 10 % |
-| peak pressure | 71.05 bar | 80 bar | -11.19 % | 20 % |
+| mean effective pressure | 12.53 bar | 12 bar | +4.42 % | 12 % |
+| fuel consumption | 252.9 g/kWh | 255 g/kWh | -0.84 % | 10 % |
+| volumetric efficiency | 97.88 % | 95 % | +3.03 % | 10 % |
+| peak pressure | 75.45 bar | 80 bar | -5.69 % | 20 % |
 
 ### Mazda R26B four-rotor racing engine
 
@@ -159,8 +159,8 @@ Reference: published: 608 Nm at 6500 rpm, 515 kW at 9000 rpm; port details are e
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| torque at 6500 rpm | 530 Nm | 608 Nm | -12.84 % | 15 % |
-| power at 9000 rpm | 512.9 kW | 515 kW | -0.41 % | 15 % |
+| torque at 6500 rpm | 533.7 Nm | 608 Nm | -12.23 % | 15 % |
+| power at 9000 rpm | 513.2 kW | 515 kW | -0.34 % | 15 % |
 
 ### Muffler in three dimensions with offset pipes
 
@@ -202,9 +202,9 @@ Reference: Lalor, Grover and Priede (1980), petrol engine 91 x 77 mm; valve seat
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| level at 1000 rpm | 76.31 dB(A) | 75 dB(A) | +1.3 | 4 |
-| valves touch down at 1000 rpm | 0.03776 m/s | 0.06 m/s | -0.022 | 0.05 |
-| level at 3000 rpm | 90.12 dB(A) | 90 dB(A) | +0.12 | 4 |
+| level at 1000 rpm | 76.33 dB(A) | 75 dB(A) | +1.3 | 4 |
+| valves touch down at 1000 rpm | 0.03777 m/s | 0.06 m/s | -0.022 | 0.05 |
+| level at 3000 rpm | 90.15 dB(A) | 90 dB(A) | +0.15 | 4 |
 
 ### Pitch of a horn that passes a microphone
 
@@ -221,10 +221,10 @@ Reference: conservation of energy on the turbo shaft; typical figures of 2.0 lit
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| work of the turbine against the compressor | 1.005  | 1  | +0.49 % | 3 % |
-| compressor work | 9.415 kW | 11 kW | -14.41 % | 40 % |
-| mean effective pressure at 4000 rpm | 20.13 bar | 20 bar | +0.65 % | 20 % |
-| fuel consumption | 274.3 g/kWh | 265 g/kWh | +3.49 % | 12 % |
+| work of the turbine against the compressor | 1.002  | 1  | +0.25 % | 3 % |
+| compressor work | 9.402 kW | 11 kW | -14.52 % | 40 % |
+| mean effective pressure at 4000 rpm | 19.87 bar | 20 bar | -0.67 % | 20 % |
+| fuel consumption | 278 g/kWh | 265 g/kWh | +4.92 % | 12 % |
 
 ### Flute played at A4
 
@@ -392,9 +392,38 @@ another valve size (42 mm) elsewhere, and his cam curve is borrowed from the Vol
 
 After the test one effect was added that the model lacked and that is known from the literature: intake ports in the hot head warm the charge twice as fast as a pipe. It lowers the torque by 1.3 %. Nothing was tuned.
 
+## Exhaust noise and pressure waves of a real motorcycle engine
+
+A. D. Jones and G. L. Brown measured a Suzuki TS125 (two-stroke, 123 cc) with three exhausts: pressure at up to four places along the pipe and the noise 5 m away (*Determination of two-stroke engine
+exhaust noise by the method of characteristics*, NASA TM-84061, 1981, <https://ntrs.nasa.gov/citations/19820005954>). Model, assumptions and numbers are in `validation/noise`.
+
+The prediction was stored before the measured curves were looked at; only three peak values of the sound were known from the text. The solver was not changed. The paper says "high load", which was taken as full throttle.
+Its figures then showed that the cylinder held only 290 to 350 kPa when the exhaust opened, half of the simulated 560 to 584 kPa: the real engine worked much less hard. So there is a **second step** in
+which only the throttle was changed until this pressure agreed. That step is no longer blind.
+
+| 4000 rpm | Measured | Prediction, full throttle | Second step, same cylinder pressure |
+| --- | ---: | ---: | ---: |
+| 0.4 m pipe: overall level at 5 m | 98.8 dB | 105.7 dB | 99.9 dB |
+| 0.4 m pipe: highest sound pressure | 12 Pa | 15.5 Pa | 6.9 Pa |
+| Tuned chamber: overall level at 5 m | 91.9 dB | 93.8 dB | 88.2 dB |
+| Tuned chamber: highest sound pressure | 6 Pa | 9.0 Pa | 2.8 Pa |
+| Highest pressure in the pipes, eight places | 108 to 117 kPa | 3 to 15 % too high | from 4 % too low to 8 % too high |
+| First wave arrives (chamber, four places) | 0.9, 1.2, 2.9, 2.6 ms | 0.6, 0.8, 2.1, 1.9 ms | 0.9, 1.2, 2.5, 2.6 ms |
+
+What this shows:
+
+* **Waves in the pipe are good.** With the right load, seven of eight pressure peaks are within 4 % and most arrive within 0.1 ms. The exception is the end of the 1.3 m pipe (118 instead of 109 kPa); the
+  authors' own calculation is too high there as well.
+* **Overall loudness is right within about 1 to 4 dB** with the right load, and 2 to 7 dB too loud when the load is guessed.
+* **Single third-octave bands are much less certain**: typically 5 to 7 dB off among the loud bands, at worst about 15 dB.
+* **The sharp crack is too weak** in the second step: about half of the measured peak. At full throttle it is too strong. The simulated pulse is probably too round at small load; the cause was not found.
+* The 1.3 m pipe at 6000 rpm and "light load" cannot be judged: between 15 and 40 % throttle the predicted peak goes from 9.7 to 18.7 Pa (measured 22), and the load is not published.
+
+Nothing was tuned to these results.
+
 ## What has not been compared
 
-No sound recording of a real car was available, and nothing was compared with an engine on our own test bench. The best next step for a real
+No sound recording of a real car was available, only the published spectra of the motorcycle engine above, and nothing was compared with an engine on our own test bench. The best next step for a real
 engine: enter its true dimensions, compare torque with a measured curve, then adjust `turbulence`,
 `efficiency`, valve `cd` and `friction` until they meet. A recording made 0.5 m from the tailpipe
 would show how much of the real sound comes from the gas and how much from the machine around it.

@@ -145,6 +145,7 @@ class Listener:
             nmax = max([nmax, *(int(r / self.c * rate) + 2 for q in m.others.values() for r in q)])
             if m.speed:
                 nmax = max(nmax, int(3.0 * (self._run(m) + m.distance) / self.c * rate))
+        self.only = None  # index of the only microphone to work out, None: all
         self.hist = np.zeros((len(sources), nmax))
         self.jets = np.zeros((len(sources), nmax))
         self.other = {k: np.zeros(nmax) for k in (["body"] if body else []) + list(self.shells)}
@@ -181,6 +182,9 @@ class Listener:
         h0 = self.hist.shape[1]
         j = 0
         for k, m in enumerate(self.mics):
+            if self.only is not None and k != self.only:  # nobody listens there
+                j += len(m.paths)
+                continue
             if m.speed:
                 self._pass(m, x, y, z, h0, n, out[k])
                 j += len(m.paths)

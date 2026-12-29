@@ -175,6 +175,7 @@ def serve(config=None, host="127.0.0.1", port=8765, open_browser=True):
 
     from ..config import read_text
 
+    sys.setswitchinterval(0.0005)  # the solver must not wait for the threads that only write to the screen
     if config:
         read_text(config)  # a wrong file name should fail here, in the terminal
     for p in range(port, port + 20):  # next free port

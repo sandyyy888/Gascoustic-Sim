@@ -162,7 +162,7 @@ def test_stream_is_complete_and_fast():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
-@pytest.mark.parametrize("name", ["scopes", "window"])
+@pytest.mark.parametrize("name", ["scopes", "window", "player"])
 def test_window_modules(name):
     """The graphs and the document behind the drawing board, tested without a browser."""
     js = Path(__file__).with_name("js") / f"{name}.test.mjs"

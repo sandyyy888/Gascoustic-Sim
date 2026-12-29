@@ -95,6 +95,8 @@ class Network:
         self.fluid = fluid or WorkingFluid(["air"])
         self.p, self.T = float(p), float(T)
         self.loss_modes, self.mixing = loss_modes, mixing
+        self.live = False  # speed before detail: pipes shorter than a cell are treated as one cell long
+        self.margin = 1.45  # cells are this much longer than sound travels in one sample: room for the speed of the gas
         self.nodes: dict[str, dict] = {}
         self.pipes: list[Pipe] = []
         self.valves: list[dict] = []
@@ -301,12 +303,14 @@ class Network:
         def cells(p):
             T = p.design_temperature or peak(p, "T", self.T)
             c = float(fluid.sound_speed(T, peak(p, "Y1", 0.0), peak(p, "Y2", 0.0)))
-            want = p.dx or min(1.45 * c / (sim_rate * cfl), p.dx_max or 1e9)
+            want = p.dx or min(self.margin * c / (sim_rate * cfl), p.dx_max or 1e9)
             p.n = max(1, int(p.length / want + 1e-9))
             if p.n == 1 and p.length < want:
                 self.notes.append(f"pipe '{p.id}' ({p.length * 1e3:.0f} mm) is shorter than one cell "
                                   f"({want * 1e3:.0f} mm); it will slow the simulation down")
             p.h = p.length / p.n
+            if self.live and p.n == 1:  # one short pipe would halve the speed of the whole machine
+                p.h = max(p.h, 0.8 * want)
 
         for p in self.pipes:
             cells(p)

@@ -17,7 +17,8 @@ export class Sound {
     } catch (e) { toast(`Sound could not be started: ${e.message}`); }
     this.b.setAttribute('aria-pressed', String(this.on)); this.b.firstChild.replaceWith(icon(this.on ? 'sound' : 'mute'));
   }
-  play(buf, o, n) { if (!this.on || !n) return; const x = new Float32Array(buf, o, n).slice(); this.player.port.postMessage(x, [x.buffer]); }
+  play(buf, o, n, cycle = 0) { if (!this.on || !n) return; const x = new Float32Array(buf, o, n).slice(); this.player.port.postMessage({ x, cycle }, [x.buffer]); } // cycle: seconds per engine cycle
+  hush() { this.player?.port.postMessage('hush'); }
   flush() { this.player?.port.postMessage('flush'); }
 }
 
@@ -64,8 +65,8 @@ export class Figures {
   }
   show(v) {
     const [rpm, torque, power, ve, pmax, bmep, spark, bsfc, misfires, knock] = v, n = this.n, U = this.us, P = U ? 6894.757 : 1e5, f = (x) => (x == null ? '–' : num(x)); if (!this.shown) this.reveal(true);
-    say(n[0], num(Math.round(rpm))); say(n[1], torque == null ? '–' : num(torque * (U ? 0.737562 : 1))); say(n[2], power == null ? '–' : num(power / (U ? 745.69987 : 1000))); say(n[3], ve == null ? '–' : num(ve * 100)); say(n[4], pmax == null ? '–' : num(pmax / P)); say(n[5], bmep == null ? '–' : num(bmep / P)); say(n[6], f(spark)); say(n[7], bsfc == null ? '–' : U ? num(bsfc / 608.2774) : num(Math.round(bsfc)));
-    const w = misfires ? `${misfires} cylinder${misfires > 1 ? 's' : ''} misfiring` : knock >= 1.15 ? 'Knocking' : ''; if (this.warn.hidden !== !w) this.warn.hidden = !w; say(this.warn, w);
+    say(n[0], num(Math.round(rpm))); say(n[1], torque == null ? '–' : num(torque * (U ? 0.737562 : 1))); say(n[2], power == null ? '–' : num(power / (U ? 745.69987 : 1000))); say(n[3], ve == null ? '–' : num(ve * 100)); say(n[4], pmax == null ? '–' : num(pmax / P)); say(n[5], bmep == null ? '–' : num(bmep / P)); say(n[6], f(spark)); say(n[7], bsfc == null || bsfc > 3000 ? '–' : U ? num(bsfc / 608.2774) : num(Math.round(bsfc)));
+    const w = misfires ? (ve != null && ve < 0.12 && bmep < 0 ? 'Coasting: too little air to burn' : `${misfires} cylinder${misfires > 1 ? 's' : ''} misfiring`) : knock >= 1.15 ? 'Knocking' : ''; if (this.warn.hidden !== !w) this.warn.hidden = !w; say(this.warn, w);
   }
   hide() { this.reveal(false); }
   reveal(on) { this.shown = on; for (const n of this.n) n.closest('div').hidden = !on; if (!on) this.warn.hidden = true; if (on) this.tuner.hidden = true; }
