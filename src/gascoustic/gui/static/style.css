@@ -150,3 +150,6 @@ progress { width: 100%; height: 6px; accent-color: var(--ink); } .files > div { 
 @media (max-width: 1360px) { #figures { gap: 11px; } #figures > div:nth-child(6), #figures > div:nth-child(7) { display: none; } #hint { display: none; } }
 @media (max-width: 1100px) { .bench { grid-template-columns: minmax(0, 1fr); } .spectrum { display: none; } #figures > div:nth-child(n+5):not(.alarm) { display: none; } #toolbar .tool span { display: none; } .keysheet, .grid2, .cards { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .toggle i { transition: none; } }
+
+/* while something is prepared, the invitation to start would only confuse */
+body:has(#busy:not([hidden])) #start { visibility: hidden; }

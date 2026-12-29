@@ -33,7 +33,7 @@ def _select_cache():
         h.update(f.read_bytes())
     d = cache_root() / h.hexdigest()[:16]
     try:
-        fresh = not d.exists()
+        fresh = not any(d.rglob("kernel.run*.nbc"))  # an interrupted first start has left a folder without the solver
         d.mkdir(parents=True, exist_ok=True)
         d.touch()
         old = sorted((p for p in d.parent.iterdir() if p.is_dir() and p != d and len(p.name) == 16),

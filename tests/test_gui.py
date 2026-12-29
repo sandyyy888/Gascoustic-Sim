@@ -205,3 +205,18 @@ def test_field_session():
         assert (await until(ws, lambda d: d["type"] == "project"))["kind"] == "model"
 
     with_client("2d_collector", story)
+
+
+def test_page_opened_while_the_solver_is_being_prepared(monkeypatch):
+    """The first start takes a minute; a page that opens in the meantime must say so."""
+    from gascoustic.gui import live
+
+    monkeypatch.setattr(live.Live, "_build", lambda self, *a, **k: (self.send({"type": "busy", "text": "First start"}), time.sleep(4), (_ for _ in ()).throw(ValueError("stop here"))))
+
+    async def story(client, port):
+        await asyncio.sleep(1.0)
+        ws = await client.ws_connect("/ws")
+        m = await ws.receive(timeout=2.0)
+        assert json.loads(m.data)["type"] == "busy"
+
+    with_client("bottle", story)

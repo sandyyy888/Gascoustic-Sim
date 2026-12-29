@@ -20,6 +20,7 @@ from .live import Live, open_initial
 HOST = web.AppKey("host", str)
 CLIENTS = web.AppKey("clients", set)
 LIVE = web.AppKey("live", Live)
+BUSY = web.AppKey("busy", list)
 
 
 def _allowed(request):
@@ -65,6 +66,8 @@ async def websocket(request):
                 await ws.send_str(json.dumps(m))
 
     task = asyncio.create_task(pump())
+    if app[BUSY]:  # the simulation thread cannot answer while it compiles or prepares something
+        q.put_nowait(app[BUSY][-1])
     live.post({"cmd": "hello"})
     try:
         async for msg in ws:
@@ -86,7 +89,7 @@ async def websocket(request):
 
 def make_app(config=None, host="127.0.0.1"):
     app = web.Application(middlewares=[guard], client_max_size=4 << 20)
-    app[HOST], app[CLIENTS] = host, set()
+    app[HOST], app[CLIENTS], app[BUSY] = host, set(), []
     static = Path(str(resources.files("gascoustic").joinpath("gui", "static")))
 
     async def index(_):
@@ -116,6 +119,11 @@ def make_app(config=None, host="127.0.0.1"):
         loop = asyncio.get_running_loop()
 
         def deliver(m):
+            if isinstance(m, dict):
+                if m["type"] == "busy":
+                    app[BUSY][:] = [m]
+                elif m["type"] in ("ready", "error"):
+                    app[BUSY].clear()
             for q in list(app[CLIENTS]):
                 if q.full():  # a stalled browser tab: drop the oldest data, keep the newest
                     try:
