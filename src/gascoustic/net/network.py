@@ -72,6 +72,7 @@ class Pipe:
     acoustic_loss: float = 1.0
     design_temperature: float | None = None
     dx: float | None = None
+    dx_max: float | None = None  # never coarser than this, whatever the sample rate
     init: dict = field(default_factory=dict)
     reactive: bool = False  # leftover fuel may burn in it if it is hot enough
     catalytic: bool = False
@@ -299,7 +300,7 @@ class Network:
         def cells(p):
             T = p.design_temperature or peak(p, "T", self.T)
             c = float(fluid.sound_speed(T, peak(p, "Y1", 0.0), peak(p, "Y2", 0.0)))
-            want = p.dx or 1.45 * c / (sim_rate * cfl)
+            want = p.dx or min(1.45 * c / (sim_rate * cfl), p.dx_max or 1e9)
             p.n = max(1, int(p.length / want + 1e-9))
             if p.n == 1 and p.length < want:
                 self.notes.append(f"pipe '{p.id}' ({p.length * 1e3:.0f} mm) is shorter than one cell "

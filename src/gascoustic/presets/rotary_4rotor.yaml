@@ -12,6 +12,7 @@ engine:
   chamber_volume: 654 cc
   compression_ratio: 10
   redline: 9000 rpm
+  octane: 102
   idle: 1500 rpm
   intake_port:  {opens: 87 deg, closes: 60 deg, area: 16 cm2, cd: 0.78}
   exhaust_port: {opens: 73 deg, closes: 65 deg, area: 13 cm2, cd: 0.78}

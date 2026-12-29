@@ -344,7 +344,8 @@ def start(raw, overrides=None, point=None, places=(), rate=RATE, smooth=False) -
         hold(s, float(parse(want.pop("rpm", s.sim.get("rpm")), "rpm", "rpm")))
         if smooth:  # every cycle alike, for derivatives and fits
             s.sim.model.cyl_f[:, L.CF_COV] = 0.0
-            s.sim.model.cyl_f[:, L.CF_KSTEP] = -1.0  # knock is judged by its index, it does not jump in and out
+            k = s.sim.model.cyl_f[:, L.CF_KSTEP]
+            s.sim.model.cyl_f[:, L.CF_KSTEP] = np.where(k > 0, -1.0, -2.0)  # knock control rides on the limit instead of jumping around it
             s.sim.model.amb[3] = s.sim.model.amb[10] = 0.0  # no random flow noise
     for k, v in want.items():
         if k == "rpm":
@@ -372,6 +373,10 @@ def simulate(raw, overrides=None, point=None, places=(), rate=RATE, cycles=4, se
         b = s.run(max(seconds, 0.4))
         return Run(project, s, b, {}, dict(point or {}), 0)
     n = cycle_frames(s)
+    if smooth:  # ignition and knock control have to come to rest completely
+        for _ in range(12):
+            s.run(4 * n / s.rate)
+            check(cancel)
     k = max(int(cycles), math.ceil(seconds * s.rate / n), 1)
     blocks, rows = [], []
     for _ in range(k):

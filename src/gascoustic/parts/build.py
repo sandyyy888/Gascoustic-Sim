@@ -1004,6 +1004,8 @@ class Builder:
                     kw["init"] = {**kw.get("init", {}), "Y1": y1, "Y2": y2}
                 except ValueError as e:
                     self.m.error(str(e), id, "start_gas")
+            if kw.get("group") == "exhaust" and len(prof) > 3 and self.of("piston_port"):
+                kw["dx_max"] = total / 54  # the steep waves of an expansion chamber need at least this
             net.pipe(name, a, b, length=length, profile=piece, bend_loss=bends * (x1 - x0) / total, **common, **kw)
             self.segments[id].append(Segment(name, x0, x1, offset))
 

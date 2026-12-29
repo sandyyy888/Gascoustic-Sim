@@ -381,6 +381,7 @@ def chambers(m, dt):
                 cf[c, CF_FUELCYC] = nf[n, NF_M2] if mode != F_DIRECT else max(cf[c, CF_MAIR] / (afr * lam), nf[n, NF_M2])
             cf[c, CF_KNOCK] = cf[c, CF_BURNED] = 0.0
 
+        part = 1.0
         if ci[c, CI_COMB] == B_DIESEL:
             soi = -(m.ctrl_f[U_SPARK] + cf[c, CF_SPARK])
             if s0 < soi <= s1:  # injection: fuel quantity follows the pedal
@@ -414,9 +415,10 @@ def chambers(m, dt):
             adv = m.ctrl_f[U_SPARK] + cf[c, CF_SPARK]
             if s0 < -adv <= s1 and nf[n, NF_V] < 0.6 * (cf[c, CF_VC] + cf[c, CF_VDISP]):
                 nf[n, NF_Y1], nf[n, NF_Y2] = nf[n, NF_M1] / nf[n, NF_M], nf[n, NF_M2] / nf[n, NF_M]
-                ignite(m, c, n, s1)
+                ignite(m, c, n, -adv)
+                part = min(max((s1 + adv) / max(da, 1e-9), 0.0), 1.0)  # the spark falls within this step
 
-        dmf = burn(m, c, n, s1, dt)
+        dmf = burn(m, c, n, s1, dt * part)
         if dmf > 0.0:
             nf[n, NF_M2] -= dmf
             nf[n, NF_M1] += dmf * (1.0 + afr)
@@ -424,11 +426,11 @@ def chambers(m, dt):
             tot *= cf[c, CF_ETA]
             cf[c, CF_BURNED] = cf[c, CF_XB] / max(tot, 1e-12)
             if cf[c, CF_CA10] > 900.0 and cf[c, CF_XB] >= 0.1 * tot:
-                cf[c, CF_CA10] = s1
+                cf[c, CF_CA10] = s1 - da * min((cf[c, CF_XB] - 0.1 * tot) / dmf, 1.0)
             if cf[c, CF_CA50] > 900.0 and cf[c, CF_XB] >= 0.5 * tot:
-                cf[c, CF_CA50] = s1
+                cf[c, CF_CA50] = s1 - da * min((cf[c, CF_XB] - 0.5 * tot) / dmf, 1.0)
             if cf[c, CF_CA90] > 900.0 and cf[c, CF_XB] >= 0.9 * tot:
-                cf[c, CF_CA90] = s1
+                cf[c, CF_CA90] = s1 - da * min((cf[c, CF_XB] - 0.9 * tot) / dmf, 1.0)
         if ci[c, CI_FIRED] and s1 > cf[c, CF_EVO]:
             ci[c, CI_FIRED] = 0  # the opening exhaust valve blows the flame out
 
@@ -508,6 +510,8 @@ def chambers(m, dt):
                     cf[c, CF_RETARD] = min(cf[c, CF_RETARD] + cf[c, CF_KSTEP], 25.0)
                 else:
                     cf[c, CF_RETARD] = max(cf[c, CF_RETARD] - 0.08 * cf[c, CF_KSTEP], 0.0)
+            elif cf[c, CF_KSTEP] == -1.0:  # the same without the hammering, for smooth results: ride on the limit
+                cf[c, CF_RETARD] = min(max(cf[c, CF_RETARD] + 6.0 * (cf[c, CF_KNOCK] - 0.97), 0.0), 25.0)
             if cf[c, CF_CA50SET] > -900.0 and cf[c, CF_CA50] < 900.0:
                 # self-tuning ignition: steer combustion phasing to the requested CA50
                 want = cf[c, CF_CA50SET] + cf[c, CF_RETARD]
