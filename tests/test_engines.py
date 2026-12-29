@@ -12,8 +12,10 @@ ENGINES = [n for n in preset_names() if load(n).kind == "engine"]
 @pytest.mark.parametrize("name", ENGINES)
 def test_every_engine_runs_and_pulls(name):
     s = Session(load(name), 20000)
+    if name == "sports_car":  # it stands at idle; pull away
+        s.sim.set("throttle", 1.0)
     s.warm_up()
-    b = s.run(0.1)
+    b = s.run(0.1 if name != "sports_car" else 2.0)
     e = s.engine()
     assert np.isfinite(b.mics).all() and np.abs(b.mics).max() < 5e3
     assert e["misfires"] == 0 and e["torque"] > 0 and 0.2 < e["ve"] < 2.4
