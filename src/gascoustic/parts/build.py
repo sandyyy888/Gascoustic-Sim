@@ -131,13 +131,14 @@ class Built:
     bound: dict
     live: dict  # (part, setting) -> how to change it while running
     program: object = None
-    mics: list = field(default_factory=list)
     lam: float = 1.0
+    builder: object = None
 
 
 class Builder:
-    def __init__(self, model: Model):
+    def __init__(self, model: Model, tolerance=0.0, seed=1):
         self.m = model
+        self.tol, self.rng = tolerance, np.random.default_rng(seed)
         self.parts = list(model.parts.values())
         self.segments: dict[str, list[Segment]] = {}
         self.live: dict[tuple, tuple] = {}
@@ -147,6 +148,10 @@ class Builder:
         self.group_gas()
         self.classify()
         self.shafts()
+
+    def spread(self):
+        """Real cylinders never breathe exactly alike; this is what puts half orders into the sound."""
+        return float(1 + self.tol * np.clip(self.rng.standard_normal(), -2, 2))
 
     # --- basics ---------------------------------------------------------------------------------------------
     def of(self, *types):
@@ -286,7 +291,7 @@ class Builder:
                 name = self.wall()
         else:
             members = [k for k in self.gas.up if k[0] in self.m.parts and self.group(k) == g]
-            if not self.ends.get(g) and len(members) <= 1:
+            if g[0] == "~" or (not self.ends.get(g) and len(members) <= 1):
                 name = AIR  # a port nobody connected is open to the air
             else:
                 name = self.meeting_point(g, members)
@@ -774,7 +779,7 @@ class Builder:
         kw = dict(table=tab, table2=net.table(area), cyl=k, control=shift, control2=tall, gain=1.0, phase=p["shift"], width=reach, xmax=closes - opens, VF_CAM=centre, VF_LMAX=top, VF_SCALE2=scale, VF_EXTRA=extra,
                   VF_MASS=mass, VF_KC=p["stiffness"], VF_KS=rate, VF_F0=force, VF_LASH=p["lash"], VF_HEAD=circle(p["diameter"]),
                   VI_DYN=1 if p["dynamics"] and p["drive"] == "cam" else 0)
-        v = self.valve(p, "cam", 1.0, **kw)
+        v = self.valve(p, "cam", self.spread(), **kw)
         self.cell(p, "shift", "valves_f", v, L.VF_PHASE)
         d = p["port_diameter"] or p["diameter"] * math.sqrt(p["count"]) * 0.92
         self.gates[(p.id, "port")] = Gate(p, seat, v, loss=0.0, port=(p["port_length"], d, p["port_wall"] or (480.0 if hot else 340.0)), hot=hot)
@@ -975,6 +980,10 @@ class Builder:
             if cooled and "wall_auto" in kw and pa:
                 kw["wall_auto"]["cooled"] = (pa[0], pa[2])
             name = id if len(marks) == 2 else f"{id}~{n + 1}"
+            for q, x in ((p.a if n == 0 else None, 0.0), (p.b if n == len(marks) - 2 else None, length)):
+                gate = self.sole_gate(q) if q is not None and q.kind == "port" else None
+                if gate:
+                    self.where[gate.part.id]["mouth"] = (name, x)
             net.pipe(name, a, b, length=length, profile=piece, bend_loss=bends * (x1 - x0) / total, **common, **kw)
             self.segments[id].append(Segment(name, x0, x1, offset))
 
@@ -1466,6 +1475,9 @@ class Builder:
         engage = self.net.control(f"{p.id}.clutch", 0.0, 0, 1, f"{p.title}: clutch")
         ratio = self.net.control(f"{p.id}.ratio", gears[0] * p["final_drive"], 0, 100, f"{p.title}: overall ratio")
         brake, slope = self.control(p, "brake"), self.control(p, "slope")
+        self.net.control(f"{p.id}.gear", float(p["gear"]), 0, len(gears), f"{p.title}: gear")
+        self.live[(p.id, "gear")] = ("control", f"{p.id}.gear", 1.0)
+        p.ratio = x
         cap = 2.5 * self.net_torque_guess() + 60.0
         c = self.net.clutch(r, wheel, cap * abs(x), 1.0, control=engage, ratio_control=ratio, efficiency=p["driveline"])
         k = self.net.load("road", wheel, 1.0, control=brake, control2=slope, LF_DRAG=p["drag_area"], LF_ROLL=p["rolling"] * m * 9.81, LF_BRAKE=m * 9.81, LF_WHEEL=rw)
@@ -1473,6 +1485,11 @@ class Builder:
 
     def net_torque_guess(self):
         return 1.2e5 * sum(c["f"]["CF_VDISP"] for c in self.net.cylinders) * 10 / (4 * math.pi)
+
+    def make_knob(self, p):
+        if p["hi"] == p["lo"]:
+            self.m.error("needs a range: smallest and largest are equal", p.id, "hi")
+        self.control(p, "value", lo=min(p["lo"], p["hi"]), hi=max(p["lo"], p["hi"]), label=p["name"] or p.title, unit=p["unit"] or "")
 
     # --- where to look ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
     def segment(self, pipe, x) -> Segment:

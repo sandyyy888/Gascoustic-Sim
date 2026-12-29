@@ -3,14 +3,14 @@ from math import exp, log, pi
 
 import numba as nb
 
-from .._jit import FAST
+from .._jit import FAST, INLINE
 from .layout import *  # noqa: F401,F403
 
 DEG = pi / 180.0
 START_RPM = 350.0  # the starter motor lets go here
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def loads(m, dt):
     """Propellers, pumps, electric motors and the road."""
     x, li, lf = m.crank, m.loads_i, m.loads_f
@@ -34,7 +34,7 @@ def loads(m, dt):
         x[r, X_TEXT] += t * lf[k, LF_RATIO]
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def clutches(m, dt):
     """Friction couplings: they pass torque up to their capacity and slip beyond it."""
     x, qi, qf = m.crank, m.links_i, m.links_f

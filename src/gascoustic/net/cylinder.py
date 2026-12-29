@@ -41,7 +41,7 @@ def chamber_volume(cf, c, kind, ang):
     return cf[c, CF_VC] + 0.5 * cf[c, CF_VDISP] * (1.0 - cos(ang * DEG * (2.0 / 3.0)))
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def chamber_state(m, c, n):
     """Temperature and pressure from energy, with dissociation of burned gas and molecular
     covolume (Noble-Abel), both of which matter at combustion conditions."""
@@ -126,7 +126,7 @@ def heat_coefficient(m, c, n):
                                                            - 0.55 * log(T) + 0.8 * log(w))
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def stir(m, c, n, dt, V0, V1):
     """Turbulence in the chamber: the K-k model (Borgnakke; Poulos & Heywood 1983).
 
@@ -176,7 +176,7 @@ def stir(m, c, n, dt, V0, V1):
     cf[c, CF_UP] = sqrt(cf[c, CF_KT] * (2.0 / 3.0)) * cf[c, CF_TURB]
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def ignite(m, c, n, s_ang):
     """Spark event: decide whether this cycle fires and set its initial conditions."""
     cf, ci, nf = m.cyl_f, m.cyl_i, m.nodes_f
@@ -207,7 +207,7 @@ def ignite(m, c, n, s_ang):
     cf[c, CF_FME] = cf[c, CF_FMB] = ci[c, CI_PLUGS] * rho * (2.0 / 3.0) * pi * KERNEL ** 3 * 0.25
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def burn(m, c, n, s_ang, dt):
     """Mass of fuel burned during this step, kg."""
     cf, ci, nf = m.cyl_f, m.cyl_i, m.nodes_f

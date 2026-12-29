@@ -69,8 +69,9 @@ NRAD = 11
 NKI = 9  # K_OPEN: +1 if node b is the open air the neck radiates into, -1 if node a is
 (NK_PLAIN, NK_JET, NK_COMPRESSOR, NK_TURBINE, NK_BLOWER, NK_SPEAKER) = range(6)
 (KF_AREA, KF_LEN, KF_CDF, KF_CDR, KF_MDOT, KF_DP, KF_AEFF, KF_ALPHA, KF_BETA, KF_RHO, KF_Q,
- KF_P1, KF_P2, KF_P3, KF_P4, KF_P5, KF_P6, KF_P7, KF_P8, KF_S1, KF_S2, KF_S3, KF_RV, KF_KAPPA, KF_DH, KF_NOISE, KF_DUCT, KF_PR, KF_NS) = range(29)
-NKF = 32  # KF_DH: work done on each kilogram that passes, J/kg; KF_DUCT: area of the pipes around it
+ KF_P1, KF_P2, KF_P3, KF_P4, KF_P5, KF_P6, KF_P7, KF_P8, KF_S1, KF_S2, KF_S3, KF_RV, KF_KAPPA, KF_DH, KF_NOISE, KF_DUCT, KF_PR, KF_INA, KF_INB, KF_NS) = range(31)
+NKF = 34  # KF_DH: work done on each kilogram that passes, J/kg; KF_DUCT: area of the pipes around it;
+# KF_INA, KF_INB: 1 / area of the pipe that runs straight into the neck on each side, 0 if there is none
 
 # --- turbomachines and blowers: a neck plus a place on a shaft
 (TI_KIND, TI_NECK, TI_ROT, TI_CTRL, TI_MAP) = range(5)

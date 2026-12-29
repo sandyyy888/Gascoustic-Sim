@@ -523,6 +523,10 @@ class Network:
                                               d.get("turbulence", 0.02))
             elif d["kind"] == "speaker":
                 kf[k, L.KF_P1:L.KF_P5 + 1] = d["sound"], d["f0"], d["f1"], d["period"], d["level"]
+            for col, side in ((L.KF_INA, "a"), (L.KF_INB, "b")):
+                j = idx[d[side]]
+                if ni[j, L.NI_KIND] == L.N_JUNCTION and ni[j, L.NI_NP] == 1 and nf[j, L.NF_V] == 0 and d["kind"] in ("plain", "turbine", "compressor"):
+                    kf[k, col] = 1.0 / pf[ni[j, L.NI_P0], L.PF_A]
         lists = [[k for k in range(len(self.necks)) if i in (ki[k, L.K_A], ki[k, L.K_B])] for i in range(len(names))]
         flat = []
         for i, lst in enumerate(lists):

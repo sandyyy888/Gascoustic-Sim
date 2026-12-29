@@ -18,7 +18,7 @@ def tab_lookup(tabs, k, x):
     return tabs[k, i] * (1.0 - f) + tabs[k, i + 1] * f
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def cam_valve(m, k, a, per, dt):
     """Poppet valve on a cam: one mass, held between valve train and spring.
 
@@ -64,7 +64,7 @@ def cam_valve(m, k, a, per, dt):
     vf[k, VF_NOW] = vf[k, VF_MIN] + vf[k, VF_AREA] * tab_lookup(m.tabs, vi[k, VI_TAB2], x / vf[k, VF_WIDTH])
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def relief_valve(m, k, dt):
     """Wastegate, blow-off valve or check valve: opens by the pressure it watches."""
     vi, vf, nf = m.valves_i, m.valves_f, m.nodes_f

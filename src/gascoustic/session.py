@@ -12,7 +12,14 @@ from .net import layout as L
 
 UNITS = {"pressure": "Pa", "sound": "Pa", "temperature": "K", "density": "kg/m³", "velocity": "m/s", "mach": "",
          "mass_flow": "kg/s", "total_pressure": "Pa", "sound_speed": "m/s", "gas1": "", "gas2": "",
-         "dynamic_pressure": "Pa", "reynolds": ""}
+         "dynamic_pressure": "Pa", "reynolds": "", "turbulence": "m/s"}
+# quantities of parts (valve lift, shaft speed...) come with their own dimension; these are its SI units
+SI = {"length": "m", "area": "m²", "volume": "m³", "pressure": "Pa", "temperature": "K", "speed": "m/s", "angle": "deg", "rpm": "rpm", "torque": "Nm", "power": "W",
+      "flow": "kg/s", "force": "N", "number": "", "time": "s"}
+
+
+def unit_of(probe):
+    return SI.get(probe["dim"], "") if probe.get("tap") else UNITS[probe["kind"]]
 
 
 @dataclass
@@ -26,13 +33,14 @@ class Block:
     sources: np.ndarray
     crank: np.ndarray
     snaps: tuple | None = None
+    mech: np.ndarray | None = None
 
     @staticmethod
     def join(blocks):
         a = blocks[0]
         return Block(a.rate, np.concatenate([b.t for b in blocks]), np.concatenate([b.mics for b in blocks], 1),
                      {k: np.concatenate([b.probes[k] for b in blocks]) for k in a.probes},
-                     np.concatenate([b.sources for b in blocks], 1), np.concatenate([b.crank for b in blocks]))
+                     np.concatenate([b.sources for b in blocks], 1), np.concatenate([b.crank for b in blocks]), None, np.concatenate([b.mech for b in blocks], 1))
 
 
 def quantity(kind, ch, fluid, area=0.0, diameter=0.0):
@@ -56,6 +64,8 @@ def quantity(kind, ch, fluid, area=0.0, diameter=0.0):
         return y2
     if kind == "dynamic_pressure":
         return 0.5 * rho * u * np.abs(u)
+    if kind == "turbulence":
+        return np.sqrt(np.maximum(ch[:, 6], 0.0) * (2 / 3))
     if kind == "reynolds":
         return rho * np.abs(u) * diameter / fluid.viscosity(T, y1, y2)
     g = fluid.gamma(T, y1, y2)
@@ -79,6 +89,8 @@ class Session:
         self.mics = project.microphones(self.sim.sources)
         self.listener = Listener(self.sim.sources, self.mics, self.rate, project.settings["flow_noise"], project.settings["seed"])
         self.auto = [[t, c, v, over, None] for t, c, v, over in project.automation]
+        self.program = project.built.program if project.built else None
+        self.next_program = 0.0
 
     # --- controls that move by themselves ----------------------------------------------------------
     def _automate(self):
@@ -95,20 +107,31 @@ class Session:
                 a[4] = "done"
 
     def _block(self, r):
-        return Block(self.rate, r.t, self.listener.process(r.sources), r.probes, r.sources, r.crank, r.snaps)
+        return Block(self.rate, r.t, self.listener.process(r.sources), r.probes, r.sources, r.crank, r.snaps, r.mech)
+
+    def _control(self):
+        """Run the control blocks when they are due."""
+        from .parts.signals import STEP
+
+        t = self.sim.time
+        if self.program and t >= self.next_program - 1e-9:
+            self.program.step(self.sim, STEP if self.next_program == 0 else max(t - self.next_program + STEP, STEP))
+            self.next_program = t + STEP
 
     def capture(self, frames, every) -> Block:
         """Advance by a fixed number of samples while storing the complete state every few samples."""
         self._automate()
+        self._control()
         return self._block(self.sim.run(frames=frames, snap_every=every))
 
     def run(self, seconds) -> Block:
         """Advance; controls are updated every few milliseconds."""
         n = max(int(round(seconds * self.rate)), 1)
-        step = max(int(0.004 * self.rate), 1) if self.auto else n
+        step = max(int(0.0025 * self.rate), 1) if self.program else max(int(0.004 * self.rate), 1) if self.auto else n
         out = []
         while n > 0:
             self._automate()
+            self._control()
             k = min(step, n)
             out.append(self._block(self.sim.run(frames=k)))
             n -= k
@@ -134,7 +157,7 @@ class Session:
     # --- probes --------------------------------------------------------------------------------------
     def probe_info(self, id):
         p = next(q for q in self.net.probes if q["id"] == id)
-        if p["pipe"] is None:
+        if p["pipe"] is None or p.get("tap"):
             return p, 0.0, 0.0
         pipe = self.net.get_pipe(p["pipe"])
         d = float(pipe.diameter(p["x"]))
@@ -143,6 +166,8 @@ class Session:
     def probe_signal(self, block: Block, id, kind=None):
         p, area, d = self.probe_info(id)
         k = kind or p["kind"]
+        if p.get("tap"):
+            return block.probes[id][:, 0] * p["scale"] + p["offset"], unit_of(p)
         return quantity(k, block.probes[id], self.net.fluid, area, d), UNITS[k]
 
     # --- engine figures ------------------------------------------------------------------------------
@@ -156,21 +181,27 @@ class Session:
         def avg(k):
             return float(cf[:, k].mean())
 
-        vd, nrev = x[L.X_VDISP], x[L.X_NREV]
+        rot = m.cyl_i[:, L.CI_ROT]
+        on = rot == 0  # cylinders on the main shaft; further crankshafts work for themselves
+        turns = cf[on, L.CF_PERIOD] / 360.0  # turns per cycle
+        per_turn = cf[on, L.CF_VDISP] * np.abs(cf[on, L.CF_RATIO]) / turns
         rpm = self.sim.rpm
-        torque = avg(L.CF_IMEP) * vd / (2 * math.pi * nrev) - x[L.X_TFRIC]
+        indicated = float((cf[on, L.CF_IMEP] * per_turn).sum()) / (2 * math.pi)
+        torque = indicated - x[L.X_TFRIC] + x[L.X_TEXTAVG]  # what blowers, pumps and the like take is included
         power = torque * rpm * math.pi / 30
-        fuel = avg(L.CF_FUELCYC) * len(cf) * rpm / 60 / nrev  # kg/s
+        swept = float(per_turn.sum())  # m3 per turn
+        fuel = float((cf[on, L.CF_FUELCYC] * np.abs(cf[on, L.CF_RATIO]) / turns).sum()) * rpm / 60  # kg/s
         ca = cf[:, L.CF_CA50OUT]
         fired = ca < 900
+        burns = m.cyl_i[:, L.CI_COMB] != L.B_NONE
         afr = float(m.amb[4])
         spark = float(m.ctrl[L.U_SPARK] + avg(L.CF_SPARK))
         return {
             "rpm": rpm, "torque": torque, "power": power, "imep": avg(L.CF_IMEP),
-            "bmep": torque * 2 * math.pi * nrev / vd, "fmep": x[L.X_TFRIC] * 2 * math.pi * nrev / vd,
+            "bmep": torque * 2 * math.pi / max(swept, 1e-12), "fmep": x[L.X_TFRIC] * 2 * math.pi / max(swept, 1e-12),
             "ve": avg(L.CF_VE), "pmax": avg(L.CF_PMAX), "tmax": avg(L.CF_TMAX), "residual": avg(L.CF_RES),
             "ca50": float(ca[fired].mean()) if fired.any() else float("nan"), "spark": spark,
-            "misfires": int((~fired).sum()), "knock": float(cf[:, L.CF_KNOCKOUT].max()), "t_exhaust": avg(L.CF_TEXH),
+            "misfires": int((~fired & burns).sum()), "knock": float(cf[:, L.CF_KNOCKOUT].max()), "t_exhaust": avg(L.CF_TEXH),
             "fuel_kg_h": fuel * 3600, "bsfc": fuel * 3.6e9 / power if power > 100 else float("nan"),
             "lambda": float(m.ctrl[L.U_LAMBDA]), "afr": afr * float(m.ctrl[L.U_LAMBDA]),
         }

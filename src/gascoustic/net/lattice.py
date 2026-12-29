@@ -9,11 +9,11 @@ from math import ceil, sqrt
 
 import numba as nb
 
-from .._jit import FAST
+from .._jit import FAST, INLINE
 from .layout import *  # noqa: F401,F403
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def windows(m, lo, hi, stiff):
     """Mean pressure deviation, and its rate, where pipes look into the chamber."""
     c, gi, gf = m.lat_c, m.win_i, m.win_f

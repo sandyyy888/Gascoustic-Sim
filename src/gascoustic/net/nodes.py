@@ -211,7 +211,7 @@ def rad_end(rad, q, dt, U):
     rad[q, R_UPREV] = U
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def neck_begin(m, k, dt):
     """Half-step response of a lumped neck: mdot = alpha + beta (pa - pb)."""
     ki, kf, nf = m.necks_i, m.necks_f, m.nodes_f
@@ -247,11 +247,16 @@ def neck_begin(m, k, dt):
     cd = kf[k, KF_CDF] if fwd else kf[k, KF_CDR]
     rho = nf[up, NF_P] / (nf[up, NF_R] * nf[up, NF_T])
     kf[k, KF_RHO] = rho
-    kap = 0.5 / (rho * (cd * area) ** 2)
+    # Pressure loss: the jet keeps what it does not lose by widening again (Borda-Carnot). Pipes that
+    # run straight in and out bring and keep their dynamic pressure; volumes and the open air do not.
+    ia, ib = (kf[k, KF_INA], kf[k, KF_INB]) if fwd else (kf[k, KF_INB], kf[k, KF_INA])
+    jet = 1.0 / (cd * area)
+    loss = ib * ib - ia * ia + (jet - ib) * (jet - ib)
+    kap = 0.5 / rho * max(loss, 0.02 * jet * jet)
     pu, pd = nf[up, NF_PBAR], nf[dn, NF_PBAR]
     if kind == NK_TURBINE:
         kap = turbine(m, k, ki[k, K_MACH], pu, pd, nf[up, NF_T], nf[up, NF_R], nf[up, NF_CP])
-    elif kind != NK_COMPRESSOR and pu - pd > 0.03 * pu:  # compressible (possibly choked) resistance
+    elif kind != NK_COMPRESSOR and pu - pd > 0.03 * pu and jet > 1.8 * max(ia, ib):  # compressible, perhaps choked
         q = orifice_mdot(cd * area, pu, nf[up, NF_T], nf[up, NF_R], nf[up, NF_CP], pd)
         kap = (pu - pd) / (q * q)
     elif kind == NK_COMPRESSOR:
@@ -290,7 +295,7 @@ def temperature_h(TH, h, y1, y2, T):
         R, cv, e = gas(TH, T, y1, y2)
         dT = (h - e - R * T) / (cv + R)
         T = min(max(T + dT, 0.4 * T), 2.5 * T)
-        if abs(dT) < 1e-10 * T:
+        if abs(dT) < 1e-8 * T:
             break
     return max(T, 60.0)
 
@@ -368,7 +373,7 @@ def storage(m, n, dt):
     return nf[n, NF_V] / (g0 * nf[n, NF_R] * nf[n, NF_T] * 0.55 * dt)
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def neck_between_junctions(m, k, dt):
     """Both ends of the neck react at once. Solve for its flow, then freeze it, so that the two
     junctions see the same number and no mass is lost."""
@@ -386,7 +391,7 @@ def neck_between_junctions(m, k, dt):
     m.necks_f[k, KF_BETA] = 0.0
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def junction(m, n, dt):
     """Join any number of pipe ends (and necks) at one point.
 
@@ -510,7 +515,7 @@ def junction(m, n, dt):
             nf[n, NF_K] += pf[e, PF_MDOT] / mi * JET_K * w * w
     for e in range(e0, e1):
         tgt = 0.0
-        if pf[e, PF_MDOT] < 0.0:
+        if pf[e, PF_MDOT] < 0.0 and (e1 - e0 > 1 or k1 == k0):  # a neck that feeds one pipe blows straight into it
             mo = -pf[e, PF_MDOT]
             arr = 0.0
             for q in range(e0, e1):
@@ -522,7 +527,7 @@ def junction(m, n, dt):
         pf[e, PF_DELTA] += 0.2 * (tgt - pf[e, PF_DELTA])
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def share_ends(m):
     """Pipe ends that face several volumes at once are split in proportion to the open areas."""
     pi_, pf = m.ports_i, m.ports_f
@@ -576,6 +581,13 @@ def couple(m, dt):
         A = pf[e, PF_A]
         T0, R0, cp0, y10, y20 = (nf[n, NF_T], nf[n, NF_R], nf[n, NF_CP], nf[n, NF_Y1], nf[n, NF_Y2])
         valve = pi_[e, PI_VALVE]
+        if kind == N_WALL or (valve >= 0 and m.valves_f[valve, VF_NOW] < 1e-5 * A * max(pf[e, PF_SHARE], 1e-6)):
+            # closed: nothing passes, the wave is reflected
+            v, ps, rs = port_solve(pb, 300.0, 287.0, 1000.0, 0.0, 0.0, 0.0, rb, vb, pb, cb, Rb, 1000.0)
+            if valve >= 0:
+                m.valves_f[valve, VF_DP] = (pb - nf[n, NF_PBAR]) if m.valves_f[valve, VF_GAIN] >= 0 else (nf[n, NF_PBAR] - pb)
+            put_flux(m, e, 0.0, ps, rs, 0.0, 0.0, 0.0, T0, 0.0)
+            continue
         s_ = 0.0
         if pf[e, PF_STRAT] > 0.0:
             # scavenging: a share s_ of the outflow is pure, hot burned gas that the fresh charge
@@ -589,31 +601,28 @@ def couple(m, dt):
             T0 = (1.0 - s_) * T0 + s_ * Tburn
             R0 = TH[0, 12] + y10 * TH[1, 12] + y20 * TH[2, 12]
             cp0 = gas(TH, T0, y10, y20)[1] + R0
-        if kind == N_WALL:
-            v, ps, rs = port_solve(pb, 300.0, 287.0, 1000.0, 0.0, 0.0, 0.0, rb, vb, pb, cb, Rb, 1000.0)
-        else:
-            Z0A = 0.0
-            p0 = nf[n, NF_PBAR]
-            q = pi_[e, PI_RAD]
-            w = pi_[e, PI_LAT]
-            if w >= 0:  # a chamber resolved in three dimensions: the pressure right here, and how it reacts
-                p0 += m.win_f[w, GF_P] + 0.5 * dt * m.win_f[w, GF_R]
-                Z0A = 0.5 * dt * cp0 / (cp0 - R0) * nf[n, NF_P] * m.win_f[w, GF_IV] * A
-            if q >= 0:
-                rad_begin(m.rad, q, dt)
-                Z0A = m.rad[q, R_Z0] * A
-                p0 += m.rad[q, R_H]
-            a = 1.0
-            if valve >= 0:
-                m.valves_f[valve, VF_DP] = (pb - p0) if m.valves_f[valve, VF_GAIN] >= 0 else (p0 - pb)
-                q_ = pf[e, PF_SHARE]
-                a = min(m.valves_f[valve, VF_NOW] / (A * q_), 1.0) if q_ > 0.0 else 0.0
-            Tb = pb / (rb * Rb)
-            cvb = gas(TH, Tb, y1, y2)[1]
-            v, ps, rs = port_solve(p0, T0, R0, cp0, a, pf[e, PF_KIN], Z0A, rb, vb, pb, cb, Rb, cvb + Rb)
-            if q >= 0:
-                rad_end(m.rad, q, dt, -v * A)
-            ps += pf[e, PF_NOISE]
+        Z0A = 0.0
+        p0 = nf[n, NF_PBAR]
+        q = pi_[e, PI_RAD]
+        w = pi_[e, PI_LAT]
+        if w >= 0:  # a chamber resolved in three dimensions: the pressure right here, and how it reacts
+            p0 += m.win_f[w, GF_P] + 0.5 * dt * m.win_f[w, GF_R]
+            Z0A = 0.5 * dt * cp0 / (cp0 - R0) * nf[n, NF_P] * m.win_f[w, GF_IV] * A
+        if q >= 0:
+            rad_begin(m.rad, q, dt)
+            Z0A = m.rad[q, R_Z0] * A
+            p0 += m.rad[q, R_H]
+        a = 1.0
+        if valve >= 0:
+            m.valves_f[valve, VF_DP] = (pb - p0) if m.valves_f[valve, VF_GAIN] >= 0 else (p0 - pb)
+            q_ = pf[e, PF_SHARE]
+            a = min(m.valves_f[valve, VF_NOW] / (A * q_), 1.0) if q_ > 0.0 else 0.0
+        Tb = pb / (rb * Rb)
+        cvb = gas(TH, Tb, y1, y2)[1]
+        v, ps, rs = port_solve(p0, T0, R0, cp0, a, pf[e, PF_KIN], Z0A, rb, vb, pb, cb, Rb, cvb + Rb)
+        if q >= 0:
+            rad_end(m.rad, q, dt, -v * A)
+        ps += pf[e, PF_NOISE]
         if v > 0.0:
             z1, z2, Ts = y10, y20, T0
             h0 = hout if s_ > 0.0 else enthalpy(TH, T0, z1, z2)
@@ -740,7 +749,7 @@ def flow_noise(m, fdt):
         kf[k, KF_NOISE] = m.amb[3] * drag_noise(kf, k, KF_NS, ut, area / full, rho, c, rho * c, sqrt(4.0 * full / pi), sqrt(area), fdt)
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def node_state(m, n):
     """Pressure and temperature of a finite volume from its mass and energy."""
     nf = m.nodes_f
@@ -752,7 +761,7 @@ def node_state(m, n):
     nf[n, NF_P] = ma * R * T / nf[n, NF_V]
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def inflow(m, n):
     """Air and fuel vapour streaming into a node, kg/s."""
     nf, air, fuel = m.nodes_f, 0.0, 0.0

@@ -6,7 +6,7 @@ import numpy as np
 
 from . import flow
 from .cylinder import DEG, chambers, heat_coefficient, knock_integral
-from .._jit import FAST, STRICT
+from .._jit import FAST, INLINE, STRICT
 from .lattice import lattice
 from .layout import *  # noqa: F401,F403
 from .nodes import couple, flow_noise, jets, perforates, volumes
@@ -152,7 +152,7 @@ def floors(m):
     m.diag[D_MAXT] = tmax
 
 
-@nb.njit(**FAST)
+@nb.njit(**INLINE)
 def tap(m, array, row, col):
     """One number out of the machinery, for sensors and signal probes."""
     if array == A_NODE:
