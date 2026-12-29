@@ -1,0 +1,30 @@
+name: V-twin 45 degrees 1.45 L
+description: Long-stroke V-twin with a shared crank pin. The 315/405 degree firing gap makes the "potato-potato" beat.
+engine:
+  type: four-stroke
+  layout: v
+  cylinders: 2
+  bore: 95.3 mm
+  stroke: 101.6 mm
+  rod: 190 mm
+  compression_ratio: 9
+  firing_order: [1, 2]
+  firing_intervals: [315, 405]
+  banks: [[1, 2]]
+  redline: 5500 rpm
+  idle: 900 rpm
+  inertia: 0.35 kgm2
+  intake_valves:  {count: 1, diameter: 46 mm, lift: 11 mm, opens: 10 deg, closes: 45 deg, cd: 0.70}
+  exhaust_valves: {count: 1, diameter: 40 mm, lift: 11 mm, opens: 50 deg, closes: 12 deg, cd: 0.70}
+  combustion: {lambda: 0.9, turbulence: 0.7, flame_travel: 1.3, variation: 0.05}
+intake:
+  type: individual
+  runner: {length: 180 mm, diameter: 42 mm}
+  throttle: 42 mm
+exhaust:
+  port: {length: 80 mm, diameter: 40 mm}
+  headers: {style: individual, primary: {length: 700 mm, diameter: 44 mm}}
+  system:
+    - muffler: {type: absorptive, length: 450 mm, shell: 85 mm, core: 44 mm}
+    - pipe: {length: 60 mm, diameter: 44 mm}
+run: {rpm: 1500 rpm, throttle: 0.5}

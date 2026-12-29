@@ -1,0 +1,33 @@
+name: V8 4.5 L flat-plane
+description: >
+  High-revving flat-plane V8: every bank fires evenly like an inline four, giving a hard, clean
+  scream instead of a burble. Compare with v8_crossplane.
+engine:
+  type: four-stroke
+  layout: v
+  cylinders: 8
+  bore: 94 mm
+  stroke: 81 mm
+  rod: 140 mm
+  compression_ratio: 12.5
+  firing_order: [1, 5, 3, 7, 4, 8, 2, 6]
+  banks: [[1, 2, 3, 4], [5, 6, 7, 8]]
+  redline: 9000 rpm
+  idle: 1000 rpm
+  intake_valves:  {count: 2, diameter: 37 mm, lift: 12 mm, opens: 28 deg, closes: 68 deg, cd: 0.80}
+  exhaust_valves: {count: 2, diameter: 31 mm, lift: 11 mm, opens: 65 deg, closes: 28 deg, cd: 0.76}
+  combustion: {lambda: 0.88, turbulence: 1.1}
+intake:
+  runner: {length: 200 mm, diameter: 48 mm}
+  plenum: 6 L
+  throttle: 95 mm
+  duct: {length: 200 mm, diameter: 110 mm}
+  airbox: 0
+exhaust:
+  port: {length: 65 mm, diameter: 42 mm}
+  headers: {style: 4-1, primary: {length: 620 mm, diameter: 45 mm}}
+  system:
+    - pipe: {length: 0.8 m, diameter: 65 mm}
+    - muffler: {type: absorptive, length: 400 mm, shell: 150 mm, core: 65 mm}
+    - pipe: {length: 0.4 m, diameter: 65 mm}
+run: {rpm: 6000 rpm, throttle: 1.0}

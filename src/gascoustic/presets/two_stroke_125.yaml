@@ -1,0 +1,34 @@
+name: Two-stroke 125 cc racer
+description: >
+  Reed-valve single with an expansion chamber. The widening cone sucks the fresh charge through the
+  cylinder, the closing cone pushes back what escaped, and both only work when the waves arrive on
+  time: hardly any torque at 8000 rpm, then everything at once from 9500 to 12500.
+engine:
+  type: two-stroke
+  cylinders: 1
+  bore: 54 mm
+  stroke: 54.5 mm
+  rod: 110 mm
+  compression_ratio: 14
+  crankcase_compression: 1.45
+  redline: 13000 rpm
+  idle: 2500 rpm
+  exhaust_port: {opens: 86 deg, width: 47 mm}
+  transfer_ports: {opens: 116 deg, width: 125 mm}
+  combustion: {lambda: 0.88, turbulence: 1.4}
+  octane: 100
+intake:
+  runner: {length: 100 mm, diameter: 39 mm}
+  throttle: 39 mm
+  reed: {area: 13 cm2, full_open_pressure: 6 kPa}
+exhaust:
+  port: {length: 60 mm, diameter: 41 mm}
+  headers:
+    style: 4-1
+    primary:   # header, three-stage diffuser, belly, baffle cone; tuned with this simulator for 10000 to 12000 rpm
+      profile: [[0 mm, 41 mm], [190 mm, 44 mm], [320 mm, 64 mm], [505 mm, 94 mm], [620 mm, 122 mm], [735 mm, 122 mm], [985 mm, 20.5 mm]]
+  system:
+    - pipe: {length: 220 mm, diameter: 20.5 mm}
+    - muffler: {type: absorptive, length: 200 mm, shell: 60 mm, core: 22 mm}
+    - pipe: {length: 30 mm, diameter: 22 mm}
+run: {rpm: 11000 rpm, throttle: 1.0}

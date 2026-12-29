@@ -1,0 +1,39 @@
+name: Inline-four 2.0 L
+description: >
+  Naturally aspirated DOHC four with 4-2-1 headers, catalyst and an absorptive muffler. A good
+  starting point: change a pipe length and hear and see what it does.
+engine:
+  type: four-stroke
+  layout: inline
+  cylinders: 4
+  bore: 86 mm
+  stroke: 86 mm
+  rod: 145 mm
+  compression_ratio: 10.5
+  firing_order: [1, 3, 4, 2]
+  fuel: gasoline
+  redline: 7000 rpm
+  idle: 850 rpm
+  intake_valves:  {count: 2, diameter: 33 mm, lift: 9.5 mm, opens: 12 deg, closes: 50 deg}   # BTDC / ABDC
+  exhaust_valves: {count: 2, diameter: 28 mm, lift: 9.0 mm, opens: 50 deg, closes: 14 deg}   # BBDC / ATDC
+  combustion: {model: flame, lambda: 0.90, spark: auto}
+intake:
+  type: plenum
+  runner: {length: 330 mm, diameter: 40 mm}
+  plenum: 2.5 L
+  throttle: 60 mm
+  duct: {length: 400 mm, diameter: 68 mm}
+  airbox: 7 L
+  snorkel: {length: 200 mm, diameter: 68 mm}
+exhaust:
+  port: {length: 70 mm, diameter: 36 mm}
+  headers:
+    style: 4-2-1
+    primary: {length: 380 mm, diameter: 40 mm}
+    secondary: {length: 350 mm, diameter: 46 mm}
+  system:
+    - catalyst: {length: 100 mm, diameter: 110 mm}
+    - pipe: {length: 1.3 m, diameter: 57 mm, bends: 90 deg}
+    - muffler: {type: absorptive, length: 450 mm, shell: 150 mm, core: 57 mm}
+    - pipe: {length: 500 mm, diameter: 57 mm}
+run: {rpm: 3000 rpm, throttle: 1.0}

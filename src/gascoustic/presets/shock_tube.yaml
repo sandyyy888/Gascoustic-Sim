@@ -1,0 +1,16 @@
+name: Shock tube
+description: >
+  Air at 10 bar meets air at 1 bar when a diaphragm bursts at t = 0. Watch the shock run right, the
+  contact surface follow, and the expansion fan run left; then they bounce back and forth.
+gas: air
+ambient: {temperature: 20 degC}
+parts:
+  left_end: {type: cap, at: [100, 200], flip: true, label: Closed end}
+  right_end: {type: cap, at: [900, 200], label: Closed end}
+pipes:
+  tube: {from: left_end.port, to: right_end.port, length: 2 m, diameter: 50 mm, cell: 5 mm, start: [[0, 10, 20], [999, 10, 20], [1001, 1.013, 20], [2000, 1.013, 20]]}
+probes:
+  - {id: left, pipe: tube, x: 0.5 m, label: Pressure in the driver}
+  - {id: right, pipe: tube, x: 1.6 m, label: Pressure ahead of the shock}
+  - {id: right_T, pipe: tube, x: 1.6 m, quantity: temperature, label: Temperature ahead of the shock}
+simulation: {rate: 96 kHz, duration: 0.02 s}

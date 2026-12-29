@@ -1,0 +1,96 @@
+name: Sports car, 1200 kg
+description: >
+  The two-litre four in a car. Hold the accelerator: it pulls away, slips the clutch and shifts
+  through the gears. Lift off and it coasts down to idle.
+ambient: {temperature: 298.15 K}
+fuel: gasoline
+octane: 95.0
+parts:
+  intake_cam: {type: camshaft, at: [500, -180], label: Intake cam}
+  exhaust_cam: {type: camshaft, at: [920, -180], label: Exhaust cam}
+  cyl1: {type: cylinder, at: [700, 0], bore: 86 mm, stroke: 86 mm, rod: 145 mm}
+  iv1: {type: valve, at: [676, -82], cd: 0.75, port_length: 0 mm}
+  ev1: {type: valve, at: [724, -82], role: exhaust, diameter: 28 mm, lift: 9 mm, opens: 50 deg, closes: 14 deg, cd: 0.72, port_diameter: 36 mm, flip: true}
+  plug1: {type: spark_plug, at: [700, -80]}
+  inj1: {type: injector, at: [540, -120]}
+  cyl2: {type: cylinder, at: [700, 250], bore: 86 mm, stroke: 86 mm, rod: 145 mm, fires_at: 540 deg}
+  iv2: {type: valve, at: [676, 168], cd: 0.75, port_length: 0 mm}
+  ev2: {type: valve, at: [724, 168], role: exhaust, diameter: 28 mm, lift: 9 mm, opens: 50 deg, closes: 14 deg, cd: 0.72, port_diameter: 36 mm, flip: true}
+  plug2: {type: spark_plug, at: [700, 170]}
+  inj2: {type: injector, at: [540, 130]}
+  cyl3: {type: cylinder, at: [700, 500], bore: 86 mm, stroke: 86 mm, rod: 145 mm, fires_at: 180 deg}
+  iv3: {type: valve, at: [676, 418], cd: 0.75, port_length: 0 mm}
+  ev3: {type: valve, at: [724, 418], role: exhaust, diameter: 28 mm, lift: 9 mm, opens: 50 deg, closes: 14 deg, cd: 0.72, port_diameter: 36 mm, flip: true}
+  plug3: {type: spark_plug, at: [700, 420]}
+  inj3: {type: injector, at: [540, 380]}
+  cyl4: {type: cylinder, at: [700, 750], bore: 86 mm, stroke: 86 mm, rod: 145 mm, fires_at: 360 deg}
+  iv4: {type: valve, at: [676, 668], cd: 0.75, port_length: 0 mm}
+  ev4: {type: valve, at: [724, 668], role: exhaust, diameter: 28 mm, lift: 9 mm, opens: 50 deg, closes: 14 deg, cd: 0.72, port_diameter: 36 mm, flip: true}
+  plug4: {type: spark_plug, at: [700, 670]}
+  inj4: {type: injector, at: [540, 630]}
+  plenum: {type: volume, at: [360, 280], size: [80, 850]}
+  throttle: {type: throttle, at: [295, 280]}
+  airbox: {type: volume, at: [50, 280], size: [100, 120], volume: 7 L}
+  crank: {type: crankshaft, at: [700, 940], idle: 850 rpm}
+  collector: {type: collector, at: [1380, 280]}
+  merge1: {type: collector, at: [1120, 200]}
+  merge2: {type: collector, at: [1120, 360]}
+  cat1: {type: catalyst, at: [1460, 280], diameter: 110 mm}
+  muffler3: {type: absorber, at: [1770, 280]}
+  car: {type: vehicle, at: [920, 940], mass: 1200 kg}
+pipes:
+  intake1: {from: 'plenum.port:0.0726', to: iv1.port, length: 330 mm, diameter: 40 mm}
+  intake2: {from: 'plenum.port:0.2070', to: iv2.port, length: 330 mm, diameter: 40 mm}
+  intake3: {from: 'plenum.port:0.3414', to: iv3.port, length: 330 mm, diameter: 40 mm}
+  intake4: {from: 'plenum.port:0.4758', to: iv4.port, length: 330 mm, diameter: 40 mm}
+  duct: {from: 'airbox.port:0.3636', to: throttle.in, length: 400 mm, diameter: 68 mm}
+  snorkel: {from: [-150, 280], to: 'airbox.port:0.8636', length: 200 mm, diameter: 68 mm}
+  exhaust1: {from: ev1.port, to: 'merge1.in:0.33', length: 380 mm, diameter: 40 mm, bends: 90 deg}
+  exhaust4: {from: ev4.port, to: 'merge1.in:0.67', length: 380 mm, diameter: 40 mm, bends: 90 deg}
+  secondary1: {from: merge1.out, to: 'collector.in:0.33', length: 350 mm, diameter: 46 mm}
+  exhaust2: {from: ev2.port, to: 'merge2.in:0.33', length: 380 mm, diameter: 40 mm, bends: 90 deg}
+  exhaust3: {from: ev3.port, to: 'merge2.in:0.67', length: 380 mm, diameter: 40 mm, bends: 90 deg}
+  secondary2: {from: merge2.out, to: 'collector.in:0.67', length: 350 mm, diameter: 46 mm}
+  pipe2: {from: cat1.out, to: muffler3.in, length: 1300 mm, diameter: 57 mm, bends: 90 deg}
+  tailpipe: {from: muffler3.out, to: [2070, 280], length: 500 mm, diameter: 57 mm}
+links:
+  - [iv1.seat, 'cyl1.head:0.2']
+  - [intake_cam.valves, iv1.cam]
+  - [ev1.seat, 'cyl1.head:0.8']
+  - [exhaust_cam.valves, ev1.cam]
+  - [plug1.tip, 'cyl1.head:0.5']
+  - [inj1.tip, intake1@90%]
+  - [cyl1.crank, crank.pins]
+  - [iv2.seat, 'cyl2.head:0.2']
+  - [intake_cam.valves, iv2.cam]
+  - [ev2.seat, 'cyl2.head:0.8']
+  - [exhaust_cam.valves, ev2.cam]
+  - [plug2.tip, 'cyl2.head:0.5']
+  - [inj2.tip, intake2@90%]
+  - [cyl2.crank, crank.pins]
+  - [iv3.seat, 'cyl3.head:0.2']
+  - [intake_cam.valves, iv3.cam]
+  - [ev3.seat, 'cyl3.head:0.8']
+  - [exhaust_cam.valves, ev3.cam]
+  - [plug3.tip, 'cyl3.head:0.5']
+  - [inj3.tip, intake3@90%]
+  - [cyl3.crank, crank.pins]
+  - [iv4.seat, 'cyl4.head:0.2']
+  - [intake_cam.valves, iv4.cam]
+  - [ev4.seat, 'cyl4.head:0.8']
+  - [exhaust_cam.valves, ev4.cam]
+  - [plug4.tip, 'cyl4.head:0.5']
+  - [inj4.tip, intake4@90%]
+  - [cyl4.crank, crank.pins]
+  - [throttle.out, 'plenum.port:0.7715']
+  - [collector.out, cat1.in]
+  - [crank.out, car.shaft]
+probes:
+  - {id: cylinder, part: cyl1, quantity: pressure, label: Cylinder 1 pressure}
+  - {id: speed, part: car, quantity: road_speed, label: Road speed}
+  - {id: tail, pipe: tailpipe, x: 50%, quantity: pressure, label: Tailpipe}
+microphones:
+  - {id: behind, distance: 1 m, angle: 45 deg, label: 1 m behind the tailpipe}
+  - {id: cabin, position: [-1.5 m, 0 m, 0.8 m], label: 'Inside, near the driver (no body around you)'}
+run: {rpm: 900 rpm, throttle: 0.0}
+simulation: {tolerance: 0.015}

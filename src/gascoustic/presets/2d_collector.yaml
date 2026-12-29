@@ -1,0 +1,24 @@
+name: "Two pipes into one"
+description: >
+  A pressure pulse comes down the upper header pipe. Watch how much carries on into the collector and
+  how much sneaks backwards up the lower pipe, towards a cylinder that is still breathing.
+gas: air
+ambient: {temperature: 500 degC}
+field:
+  x: [0 mm, 420 mm]
+  y: [-90 mm, 90 mm]
+  cell: 1 mm
+  walls:
+    - {x: [0 mm, 420 mm], y: [-90 mm, 90 mm]}
+    - {shape: line, points: [[0 mm, 60 mm], [230 mm, 0 mm]], thickness: 38 mm, gas: true}
+    - {shape: line, points: [[0 mm, -60 mm], [230 mm, 0 mm]], thickness: 38 mm, gas: true}
+    - {shape: line, points: [[225 mm, 0 mm], [440 mm, 0 mm]], thickness: 50 mm, gas: true}
+  sources:
+    - {x: [0 mm, 2 mm], y: [35 mm, 88 mm], velocity: [70 m/s, -18 m/s], signal: pulse, duration: 0.5 ms, plane_wave: true, temperature: 500 degC}
+  borders: {left: open, right: open, top: wall, bottom: wall}
+  show: pressure
+  duration: 2.2 ms
+probes:
+  - {id: primary, at: [90 mm, 37 mm], label: Pipe with the pulse}
+  - {id: neighbour, at: [90 mm, -37 mm], label: Neighbouring pipe}
+  - {id: collector, at: [360 mm, 0 mm], label: Collector}

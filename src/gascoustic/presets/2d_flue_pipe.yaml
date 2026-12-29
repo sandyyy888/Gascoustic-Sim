@@ -1,0 +1,24 @@
+name: "Organ pipe from first principles"
+description: >
+  No instrument model at all, only air: a jet from a slit hits a sharp edge and starts to flutter,
+  the closed pipe behind the edge answers, and within about 10 ms the two agree on a note near
+  800 Hz. Blow harder with the slider, or make the pipe shorter by drawing a wall into it.
+gas: air
+field:
+  x: [-12 mm, 96 mm]
+  y: [-6 mm, 32 mm]
+  cell: 0.3 mm
+  walls:
+    - {x: [-12 mm, 93 mm], y: [-3 mm, 0 mm]}        # floor of the pipe
+    - {x: [-12 mm, 0 mm], y: [0 mm, 11.4 mm]}       # block
+    - {x: [-12 mm, 0 mm], y: [7.5 mm, 9 mm], gas: true}     # slit, 1.5 mm high
+    - {shape: polygon, points: [[6 mm, 9.9 mm], [14.24 mm, 12.9 mm], [15.24 mm, 12.9 mm], [15.24 mm, 9.9 mm]]}   # edge
+    - {x: [14.24 mm, 93 mm], y: [9.9 mm, 12.9 mm]}     # roof
+    - {x: [90 mm, 93 mm], y: [-3 mm, 12.9 mm]}        # closed end
+  sources:
+    - {x: [-12 mm, -11.4 mm], y: [7.5 mm, 9 mm], velocity: [38 m/s, 0 m/s], ramp: 1 ms, label: Breath}
+  show: vorticity
+  duration: 25 ms
+probes:
+  - {id: end, at: [88 mm, 5 mm], label: Pressure at the closed end}
+  - {id: outside, at: [26 mm, 26 mm], label: Sound outside}

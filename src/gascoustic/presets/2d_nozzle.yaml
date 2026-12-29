@@ -1,0 +1,20 @@
+name: "Supersonic jet with shock diamonds"
+description: >
+  A bottle at 7 bar blows through a small nozzle. The jet is supersonic and full of standing shocks,
+  the pattern behind rocket engines and the scream of a burst valve.
+gas: air
+field:
+  x: [0 mm, 150 mm]
+  y: [0 mm, 36 mm]
+  cell: 0.25 mm
+  axisymmetric: true
+  walls:
+    - {shape: polygon, points: [[0 mm, 12 mm], [12 mm, 12 mm], [22 mm, 5 mm], [30 mm, 5.6 mm], [30 mm, 36 mm], [0 mm, 36 mm]]}
+  sources:
+    - {x: [0 mm, 1 mm], y: [0 mm, 12 mm], overpressure: 6 bar, velocity: [60 m/s, 0 m/s], ramp: 0.15 ms}
+  borders: {left: wall, right: open, top: open, bottom: axis}
+  show: schlieren
+  duration: 1.5 ms
+probes:
+  - {id: jet, at: [60 mm, 0.2 mm], quantity: velocity, label: Speed on the axis}
+  - {id: noise, at: [70 mm, 32 mm], label: Jet noise}

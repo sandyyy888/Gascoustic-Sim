@@ -1,0 +1,32 @@
+name: Inline-six 3.0 L
+description: Smooth straight six with two 3-into-1 manifolds that join further down the pipe.
+engine:
+  type: four-stroke
+  layout: inline
+  cylinders: 6
+  bore: 86 mm
+  stroke: 86 mm
+  rod: 142 mm
+  compression_ratio: 10.5
+  firing_order: [1, 5, 3, 6, 2, 4]
+  banks: [[1, 2, 3], [4, 5, 6]]
+  redline: 7000 rpm
+  idle: 750 rpm
+  intake_valves:  {count: 2, diameter: 33.5 mm, lift: 9.5 mm, opens: 14 deg, closes: 52 deg}
+  exhaust_valves: {count: 2, diameter: 29 mm, lift: 9.3 mm, opens: 52 deg, closes: 14 deg}
+intake:
+  runner: {length: 380 mm, diameter: 41 mm}
+  plenum: 5 L
+  throttle: 75 mm
+  airbox: 8 L
+exhaust:
+  port: {length: 70 mm, diameter: 36 mm}
+  headers: {style: 4-1, primary: {length: 420 mm, diameter: 40 mm}}
+  system:
+    - pipe: {length: 0.7 m, diameter: 50 mm}
+    - y_pipe: {length: 120 mm, angle: 30 deg}
+    - catalyst: {length: 120 mm, diameter: 125 mm}
+    - pipe: {length: 1.0 m, diameter: 70 mm, bends: 60 deg}
+    - muffler: {type: absorptive, length: 500 mm, shell: 170 mm, core: 70 mm}
+    - pipe: {length: 0.5 m, diameter: 70 mm}
+run: {rpm: 3500 rpm, throttle: 1.0}

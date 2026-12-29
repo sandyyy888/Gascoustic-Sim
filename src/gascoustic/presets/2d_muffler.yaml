@@ -1,0 +1,24 @@
+name: "Inside a muffler"
+description: >
+  Exhaust-like puffs run through an expansion chamber with extended tubes. Compare the pulses at the
+  two probes: the chamber sends most of the sound back. Erase the inner tubes and listen again.
+gas: air
+ambient: {temperature: 250 degC}
+field:
+  x: [0 mm, 480 mm]
+  y: [0 mm, 82 mm]
+  cell: 1 mm
+  axisymmetric: true
+  walls:
+    - {x: [0 mm, 480 mm], y: [22 mm, 82 mm]}
+    - {x: [110 mm, 370 mm], y: [0 mm, 76 mm], gas: true}     # the chamber
+    - {x: [110 mm, 175 mm], y: [22 mm, 24 mm]}               # inlet tube reaches in
+    - {x: [300 mm, 370 mm], y: [22 mm, 24 mm]}               # outlet tube reaches in
+  sources:
+    - {x: [0 mm, 2 mm], y: [0 mm, 22 mm], velocity: [25 m/s, 0 m/s], signal: train, frequency: 220 Hz, plane_wave: true, temperature: 250 degC}
+  borders: {left: wall, right: open, top: wall, bottom: axis}
+  show: pressure
+  duration: 14 ms
+probes:
+  - {id: before, at: [60 mm, 5 mm], label: Before the muffler}
+  - {id: after, at: [430 mm, 5 mm], label: After the muffler}

@@ -1,0 +1,29 @@
+name: Four-rotor Wankel 2.6 L
+description: >
+  Peripheral-port racing rotary in the spirit of Mazda's R26B: 654 cc x 4, e = 15 mm, R = 105 mm,
+  width 80 mm, compression 10:1 (published data). Port timing, port areas and pipe lengths are
+  estimates. No valves: the rotor tips sweep over the ports.
+engine:
+  type: rotary
+  rotors: 4
+  eccentricity: 15 mm
+  radius: 105 mm
+  width: 80 mm
+  chamber_volume: 654 cc
+  compression_ratio: 10
+  redline: 9000 rpm
+  octane: 102
+  idle: 1500 rpm
+  intake_port:  {opens: 87 deg, closes: 60 deg, area: 16 cm2, cd: 0.78}
+  exhaust_port: {opens: 73 deg, closes: 65 deg, area: 13 cm2, cd: 0.78}
+  combustion: {lambda: 0.92, duration: 75 deg}
+intake:
+  type: individual
+  runner: {length: 280 mm, diameter: 47 mm}
+  throttle: 50 mm
+exhaust:
+  port: {length: 60 mm, diameter: 42 mm}
+  headers: {style: 4-1, primary: {length: 700 mm, diameter: 48 mm}}
+  system:
+    - pipe: {length: 1.4 m, diameter: 90 mm}
+run: {rpm: 6500 rpm, throttle: 1.0}
