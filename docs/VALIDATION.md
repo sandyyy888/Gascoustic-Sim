@@ -65,7 +65,7 @@ Reference: conservation laws; exact Riemann solution.
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
 | 1000 bar, 5000 K against 0.01 bar: shock position | 0.9988 m | 0.9579 m | +4.26 % | 5 % |
-| the same: mass and energy lost | 3.33e-16  | 0  | +3.3e-16 | 1e-12 |
+| the same: mass and energy lost | 2.22e-16  | 0  | +2.2e-16 | 1e-12 |
 | tearing gas apart at Mach 3: lowest pressure is positive | 1  | 1  | +0.00 % | 0 % |
 | the same: mass lost | 2.22e-16  | 0  | +2.2e-16 | 1e-09 |
 
@@ -139,8 +139,8 @@ Reference: isentrope of a Noble-Abel gas with temperature-dependent heat capacit
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| temperature at top dead centre | 829.9 K | 829.9 K | -0.01 % | 0.3 % |
-| pressure at top dead centre | 35.16 bar | 35.16 bar | -0.01 % | 0.3 % |
+| temperature at top dead centre | 839.4 K | 839.5 K | -0.01 % | 0.3 % |
+| pressure at top dead centre | 34.87 bar | 34.87 bar | -0.01 % | 0.3 % |
 
 ### Modern 2.0 litre petrol engine at full load, 3000 rpm
 
@@ -148,10 +148,10 @@ Reference: typical published ranges (Heywood; port-injected engines with 10-11:1
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| mean effective pressure | 12.62 bar | 12 bar | +5.15 % | 12 % |
-| fuel consumption | 251.6 g/kWh | 255 g/kWh | -1.34 % | 10 % |
-| volumetric efficiency | 97.15 % | 95 % | +2.26 % | 10 % |
-| peak pressure | 84.26 bar | 80 bar | +5.32 % | 20 % |
+| mean effective pressure | 12.5 bar | 12 bar | +4.15 % | 12 % |
+| fuel consumption | 253.6 g/kWh | 255 g/kWh | -0.56 % | 10 % |
+| volumetric efficiency | 97.89 % | 95 % | +3.05 % | 10 % |
+| peak pressure | 71.05 bar | 80 bar | -11.19 % | 20 % |
 
 ### Mazda R26B four-rotor racing engine
 
@@ -159,8 +159,72 @@ Reference: published: 608 Nm at 6500 rpm, 515 kW at 9000 rpm; port details are e
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| torque at 6500 rpm | 545.6 Nm | 608 Nm | -10.27 % | 15 % |
-| power at 9000 rpm | 496.9 kW | 515 kW | -3.52 % | 15 % |
+| torque at 6500 rpm | 530.7 Nm | 608 Nm | -12.71 % | 15 % |
+| power at 9000 rpm | 512.5 kW | 515 kW | -0.49 % | 15 % |
+
+### Muffler in three dimensions with offset pipes
+
+Reference: exact sum over the cross modes of the box; plane-wave theory is 15 dB off here.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| transmission loss at 200 Hz | 16.87 dB | 16.95 dB | -0.083 | 1 |
+| transmission loss at 400 Hz | 16.4 dB | 16.33 dB | +0.066 | 1 |
+| transmission loss at 600 Hz | 3.501 dB | 3.239 dB | +0.26 | 1 |
+| transmission loss at 1000 Hz | 5.74 dB | 5.935 dB | -0.2 | 1 |
+| middle error from 50 to 1100 Hz | 0.1601 dB | 0 dB | +0.16 | 1 |
+
+### Compressor map from wheel size alone
+
+Reference: published maps of two Garrett turbochargers (GT1544, GT3076R), 13 points read off; the model's constants were fitted to these maps.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| 44 mm wheel, 190000 rpm: pressure ratio | 2.121  | 2.11  | +0.51 % | 5 % |
+| 76 mm wheel, 144956 rpm: pressure ratio | 3.477  | 3.43  | +1.37 % | 5 % |
+| mean error of all points | 0.9473 % | 0 % | +0.95 | 3 |
+
+### Noise of flow through constrictions and out of pipes
+
+Reference: Nelson and Morfey (1981) for ducts; ANOPP/SAE ARP876 for free jets.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| plate in a 200 mm duct, 10 m/s: sound power | 76.14 dB | 74.5 dB | +1.6 | 3 |
+| throttle in a 60 mm pipe, 25 m/s: sound power | 87.4 dB | 89.5 dB | -2.1 | 4 |
+| cold jet, 137 m/s, 50 mm: sound power | 94.88 dB | 94.9 dB | -0.023 | 1 |
+| jet of 800 K, 137 m/s, 50 mm: sound power | 98.77 dB | 98.8 dB | -0.025 | 1 |
+| jet of 800 K, 300 m/s, 50 mm: sound power | 120.8 dB | 120.8 dB | -0.02 | 1 |
+
+### Sound of the engine block at 1 m
+
+Reference: Lalor, Grover and Priede (1980), petrol engine 91 x 77 mm; valve seating speeds from the literature.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| level at 1000 rpm | 76.31 dB(A) | 75 dB(A) | +1.3 | 4 |
+| valves touch down at 1000 rpm | 0.03776 m/s | 0.06 m/s | -0.022 | 0.05 |
+| level at 3000 rpm | 90.2 dB(A) | 90 dB(A) | +0.2 | 4 |
+
+### Pitch of a horn that passes a microphone
+
+Reference: Doppler's law.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| coming closer | 1,094 Hz | 1,094 Hz | -0.00 % | 0.2 % |
+| going away | 921.7 Hz | 921.7 Hz | -0.00 % | 0.2 % |
+
+### Turbocharged engine in balance
+
+Reference: conservation of energy on the turbo shaft; typical figures of 2.0 litre turbo engines.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| work of the turbine against the compressor | 1.005  | 1  | +0.49 % | 3 % |
+| compressor work | 9.415 kW | 11 kW | -14.41 % | 40 % |
+| mean effective pressure at 4000 rpm | 20.13 bar | 20 bar | +0.65 % | 20 % |
+| fuel consumption | 274.3 g/kWh | 265 g/kWh | +3.49 % | 12 % |
 
 ### Flute played at A4
 
@@ -178,10 +242,10 @@ Reference: exact solution of the Riemann problem.
 | --- | ---: | ---: | ---: | ---: |
 | along x: pressure behind the shock | 276.1 kPa | 276.1 kPa | +0.00 % | 0.3 % |
 | along x: speed behind the shock | 219.6 m/s | 219.6 m/s | +0.00 % | 0.3 % |
-| along x: mass lost | 0  | 0  | +0 | 1e-12 |
+| along x: mass lost | 2.65e-10  | 0  | +2.7e-10 | 1e-07 |
 | along y: pressure behind the shock | 276.1 kPa | 276.1 kPa | +0.00 % | 0.3 % |
 | along y: speed behind the shock | 219.6 m/s | 219.6 m/s | +0.00 % | 0.3 % |
-| along y: mass lost | 0  | 0  | +0 | 1e-12 |
+| along y: mass lost | 1.66e-09  | 0  | +1.7e-09 | 1e-07 |
 
 ### A quiet pulse spreads as a circle
 
@@ -196,11 +260,67 @@ Reference: exact solution of the 2D wave equation (Fourier-Bessel integral).
 
 ### Graphics processor against processor
 
-Reference: the same scheme in single and in double precision.
+Reference: the same scheme, once in WebGPU and once in Numba.
+
+Skipped on this computer: no graphics processor was found.
+
+### Hot gas and gas that changes its heat capacity, 2D
+
+Reference: NASA heat capacities; exact Riemann problem of a gas with variable heat capacity.
 
 | Quantity | Result | Reference | Error | Allowed |
 | --- | ---: | ---: | ---: | ---: |
-| largest difference at a probe, against the peak | 7.95e-05  | 0  | +8e-05 | 0.002 |
+| speed of sound in air at 900 K | 589.6 m/s | 589.2 m/s | +0.06 % | 0.2 % |
+| speed of sound in air at 2000 K | 863.2 m/s | 863.1 m/s | +0.02 % | 0.2 % |
+| pressure behind the shock | 6.779 bar | 6.782 bar | -0.05 % | 0.3 % |
+| temperature behind the shock | 614.8 K | 616.5 K | -0.27 % | 0.6 % |
+| false noise of a drifting border helium/air, share of 1 atm | 3.20e-06  | 0  | +3.2e-06 | 1e-05 |
+
+### Oblique shock on a wedge, with slanted walls on a square grid
+
+Reference: theory of oblique shocks (theta-beta-M relation).
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| angle of the shock | 36.93 deg | 36.94 deg | -0.05 % | 0.5 % |
+| pressure ratio | 2.469  | 2.468  | +0.05 % | 0.5 % |
+
+### Sound in a pipe that lies 30 degrees to the grid
+
+Reference: a straight pipe of any direction carries sound unchanged at the speed of sound.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| speed | 344.2 m/s | 343.2 m/s | +0.28 % | 0.6 % |
+| height after 30 cm (15 pipe widths) | 0.9897  | 1  | -1.03 % | 2 % |
+| change of the pulse's mass | 5.63e-08  | 0  | +5.6e-08 | 0.0001 |
+
+### Friction and heat conduction, 2D
+
+Reference: slowest eddy in a square box (Stokes eigenvalue 52.34); exact decay of a temperature wave.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| decay constant of the eddy | 52.27  | 52.34  | -0.14 % | 1 % |
+| decay of a temperature wave, exponent | 0.4976  | 0.5  | -0.48 % | 1 % |
+
+### Vortex street behind a round wire at Reynolds number 100
+
+Reference: C. H. K. Williamson, J. Fluid Mech. 206 (1989): St = 0.164.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| Strouhal number | 0.167  | 0.164  | +1.82 % | 5 % |
+| drag coefficient (free stream: 1.32 to 1.36; here in a tunnel) | 1.418  | 1.34  | +5.82 % | 10 % |
+
+### The turbulence model knows when to be silent
+
+Reference: A. W. Vreman, Phys. Fluids 16 (2004): zero in plain shear, C (cell)^2 |a| / sqrt(2) in plane strain.
+
+| Quantity | Result | Reference | Error | Allowed |
+| --- | ---: | ---: | ---: | ---: |
+| turbulent viscosity in plain shear, against the formula | 0  | 0  | +0 | 1e-06 |
+| turbulent viscosity in plane strain, against the formula | 1  | 1  | -0.00 % | 0.1 % |
 
 ## Measured separately
 

@@ -99,8 +99,8 @@ Next time only the last line is needed. If you have a graphics card, `pip instal
 
 You can type any unit: `380 mm`, `15 in`, `1.2 bar`, `15 psi`. You can also type a formula, `=primary*1.1`, with your own variables.
 
-The graphs draw every picture your screen can show. Measured without a graphics card: 144 per second on a 144 Hz screen and
-up to 240 on a 240 Hz screen. The rate in the bottom right corner tells you what you get. Browsers slow down in battery-saving mode.
+The graphs draw every picture your screen can show. Measured on a 240 Hz screen *without* any graphics chip:
+about 200 per second, and 140 to 185 while you drag parts around or zoom. The rate in the bottom right corner tells you what you get. Browsers slow down in battery-saving mode.
 
 ## Build your own machine
 
