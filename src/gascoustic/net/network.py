@@ -73,7 +73,8 @@ class Pipe:
     design_temperature: float | None = None
     dx: float | None = None
     init: dict = field(default_factory=dict)
-    reactive: bool = False
+    reactive: bool = False  # leftover fuel may burn in it if it is hot enough
+    catalytic: bool = False
     path: list | None = None  # polyline for the schematic
     outline: float | None = None  # drawn diameter, if different from the flow diameter
     group: str = ""
@@ -185,8 +186,8 @@ class Network:
         self.clutches.append({"i": (a, b, control, ratio_control), "f": (torque, ratio, 0.0, 0.0, efficiency)})
         return len(self.clutches) - 1
 
-    def injector(self, lam=0.0, film=0.0, tau=0.25, control=-1, rich=0.0, flow_ref=0.0):
-        """Meters fuel to the air passing an End(fuel=...) or a node(fuel=...). lam 0: live control."""
+    def injector(self, lam=1.0, film=0.0, tau=0.25, control=-1, rich=0.0, flow_ref=0.0):
+        """Meters fuel to the air passing an End(fuel=...) or a node(fuel=...). lam: factor on the live control."""
         fl = self.fluid
         hv = float(fl.components[2].h(300.0)) - 0.5 * (fl.reaction.h_vap if fl.reaction else 0.0)
         self.injectors.append({"i": (control,), "f": (lam, film, tau, 0.0, rich, hv, flow_ref, 0.0)})
@@ -376,7 +377,9 @@ class Network:
             for a, b in ((p.start - L.NG, p.start), (p.start + p.n, p.start + p.n + L.NG)):
                 src = p.start if b == p.start else p.start + p.n - 1
                 S[:, a:b] = S[:, [src]]
-            if p.reactive:
+            if p.catalytic:
+                react.extend(-1 - q for q in range(p.start, p.start + p.n))
+            elif p.reactive:
                 react.extend(range(p.start, p.start + p.n))
 
         # 3. nodes, ports, radiation loads
@@ -504,8 +507,10 @@ class Network:
         for k, d in enumerate(self.necks):
             q = s = -1
             if d["radiation"]:
-                q, s = radiation(d["radiation"], d["area"], d["b"], d["id"])
-            ki[k] = idx[d["a"]], idx[d["b"]], d["valve"], q, s, kinds[d["kind"]], d.get("control", -1), d.get("machine", -1)
+                out = d["a"] if self.nodes[d["a"]]["kind"] == L.N_ATMOSPHERE and self.nodes[d["b"]]["kind"] != L.N_ATMOSPHERE else d["b"]
+                q, s = radiation(d["radiation"], d["area"], out, d["id"])
+                ki[k, L.K_OPEN] = 1 if out == d["b"] else -1
+            ki[k, :L.K_OPEN] = idx[d["a"]], idx[d["b"]], d["valve"], q, s, kinds[d["kind"]], d.get("control", -1), d.get("machine", -1)
             r = math.sqrt(d["area"] / math.pi)
             kf[k, L.KF_AREA] = d["area"]
             kf[k, L.KF_LEN] = max(d["length"] + d.get("end_correction", 0.6) * r, 1e-4)
@@ -553,7 +558,7 @@ class Network:
             i = idx[d["node"]]
             ni[i, L.NI_CYL] = c
             ci[c, [L.CI_ROT, L.CI_ROT2, L.CI_PLUGS]] = 0, -1, 1
-            cf[c, [L.CF_RATIO, L.CF_RATIO2, L.CF_OCT, L.CF_SOI, L.CF_DOI, L.CF_TSHARE, L.CF_CA50SET, L.CF_KT]] = 1.0, 1.0, self.octane, 420.0, 40.0, 0.35, -1e3, 1.0
+            cf[c, [L.CF_RATIO, L.CF_RATIO2, L.CF_OCT, L.CF_SOI, L.CF_DOI, L.CF_TSHARE, L.CF_CA50SET, L.CF_KT, L.CF_LAMBDA]] = 1.0, 1.0, self.octane, 420.0, 40.0, 0.35, -1e3, 1.0, 1.0
             for key, val in d["i"].items():
                 ci[c, getattr(L, key)] = val
             for key, val in d["f"].items():

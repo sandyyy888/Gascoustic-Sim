@@ -169,7 +169,11 @@ def tap(m, array, row, col):
         return m.turbo_f[row, col]
     if array == A_PORT:
         return m.ports_f[row, col]
-    return m.loads_f[row, col]
+    if array == A_LOAD:
+        return m.loads_f[row, col]
+    if array == A_CLUTCH:
+        return m.links_f[row, col]
+    return m.ctrl[row]
 
 
 @nb.njit(**FAST)
@@ -311,8 +315,9 @@ def run(m, nframes, fdt, cfl, mixing, nsc, turbulent, probe_out, src_out, crank_
             for k in range(m.necks_i.shape[0]):
                 q = m.necks_i[k, K_SRC]
                 if q >= 0:
-                    src_out[q, f, 0] += wt * m.necks_f[k, KF_Q]
-                    src_out[q, f, 1] += wt * m.necks_f[k, KF_Q] / max(m.necks_f[k, KF_AREA], 1e-9)
+                    v = m.necks_f[k, KF_Q] * m.necks_i[k, K_OPEN]
+                    src_out[q, f, 0] += wt * v
+                    src_out[q, f, 1] += wt * v / max(m.necks_f[k, KF_AREA], 1e-9)
                     src_out[q, f, 2] += wt * m.necks_f[k, KF_RHO]
                     src_out[q, f, 3] += wt * 300.0
         m.diag[D_RATE] = rate

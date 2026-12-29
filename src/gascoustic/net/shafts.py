@@ -76,6 +76,7 @@ def shafts(m, dt):
             tf = fmep * x[r, X_VDISP] / (2.0 * pi * x[r, X_NREV]) + x[r, X_ACC] * abs(rpm) / 6000.0
         x[r, X_TFRIC] = tf
         x[r, X_TAVG] += (gas + ext - tf - x[r, X_TAVG]) * min(dt * max(om, 20.0) / (4.0 * pi * max(x[r, X_NREV], 1.0)), 1.0)
+        x[r, X_POWER] = x[r, X_TAVG] * om
         if r == 0 and u[U_LIMIT] > 0.0:  # limiter with hysteresis
             on = 1.0 if rpm > u[U_LIMIT] else 0.0 if rpm < u[U_LIMIT] - 120.0 else -1.0
             if on >= 0.0:

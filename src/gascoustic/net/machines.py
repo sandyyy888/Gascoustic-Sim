@@ -181,7 +181,7 @@ def inject(m, j, air, fuel, dt):
     for a moment when the throttle opens (Aquino 1981). The film only gives off vapour while air
     passes, about a third of the time, hence the shortened time constant."""
     jf = m.inj_f
-    lam = jf[j, JF_LAMBDA] if jf[j, JF_LAMBDA] > 0.0 else m.ctrl_f[U_LAMBDA]
+    lam = jf[j, JF_LAMBDA] * m.ctrl_f[U_LAMBDA]
     if m.inj_i[j, JI_CTRL] >= 0:
         lam *= max(m.ctrl_f[m.inj_i[j, JI_CTRL]], 0.2)
     if jf[j, JF_FLOWREF] > 0.0:  # carburettor: the idle circuit enriches small flows

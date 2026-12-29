@@ -326,6 +326,7 @@ def chambers(m, dt):
         q2 = hc * cf[c, CF_APIST] * (T - cf[c, CF_TPIST])
         q3 = hc * liner * (T - cf[c, CF_TLINER])
         q = q1 + q2 + q3
+        cf[c, CF_QNOW] = q
         cf[c, CF_QHEAD] += q1 * dt
         cf[c, CF_QPIST] += q2 * dt
         cf[c, CF_QLIN] += q3 * dt
@@ -336,7 +337,7 @@ def chambers(m, dt):
         s1 = a1 - per if a1 > 0.5 * per else a1  # signed angle around firing TDC
         s0 = s1 - da
 
-        lam = max(cf[c, CF_LAMBDA] if cf[c, CF_LAMBDA] > 0.0 else m.ctrl_f[U_LAMBDA], 0.3)
+        lam = max(cf[c, CF_LAMBDA] * m.ctrl_f[U_LAMBDA], 0.3)
         r_ = max(rot, 0)
         fuel_on = m.ctrl_f[U_FUEL] > 0.5 and cr[r_, X_FUELCUT] < 0.5
         mode = ci[c, CI_FUEL]
@@ -378,7 +379,7 @@ def chambers(m, dt):
             cf[c, CF_VE] = cf[c, CF_MAIR] / (m.amb[2] * cf[c, CF_VDISP])
             if ci[c, CI_COMB] != B_DIESEL and ci[c, CI_CASE] < 0:  # a diesel's quantity is set at injection
                 cf[c, CF_FUELCYC] = nf[n, NF_M2] if mode != F_DIRECT else max(cf[c, CF_MAIR] / (afr * lam), nf[n, NF_M2])
-            cf[c, CF_KNOCK] = 0.0
+            cf[c, CF_KNOCK] = cf[c, CF_BURNED] = 0.0
 
         if ci[c, CI_COMB] == B_DIESEL:
             soi = -(m.ctrl_f[U_SPARK] + cf[c, CF_SPARK])
@@ -421,6 +422,7 @@ def chambers(m, dt):
             nf[n, NF_M1] += dmf * (1.0 + afr)
             tot = cf[c, CF_INJ] if ci[c, CI_COMB] == B_DIESEL else cf[c, CF_MF0]
             tot *= cf[c, CF_ETA]
+            cf[c, CF_BURNED] = cf[c, CF_XB] / max(tot, 1e-12)
             if cf[c, CF_CA10] > 900.0 and cf[c, CF_XB] >= 0.1 * tot:
                 cf[c, CF_CA10] = s1
             if cf[c, CF_CA50] > 900.0 and cf[c, CF_XB] >= 0.5 * tot:

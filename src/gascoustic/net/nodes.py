@@ -235,7 +235,7 @@ def neck_begin(m, k, dt):
     H = 0.0
     if ki[k, K_RAD] >= 0:
         rad_begin(m.rad, ki[k, K_RAD], dt)
-        rz, H = m.rad[ki[k, K_RAD], R_Z0], m.rad[ki[k, K_RAD], R_H]
+        rz, H = m.rad[ki[k, K_RAD], R_Z0], m.rad[ki[k, K_RAD], R_H] * ki[k, K_OPEN]
     md = kf[k, KF_MDOT]
     push, slope = 0.0, 0.0
     if kind == NK_COMPRESSOR:
@@ -651,8 +651,9 @@ def couple(m, dt):
         add_flow(nf, a, -x, -x * (h0 if x > 0.0 else h1), -x * z1, -x * z2)
         add_flow(nf, b, x, x * (h1 if x > 0.0 else h0), x * z1, x * z2)
         kf[k, KF_Q] = x * nf[u, NF_R] * nf[u, NF_T] / nf[u, NF_PBAR]
+        kf[k, KF_PR] = nf[b, NF_PBAR] / nf[a, NF_PBAR]
         if ki[k, K_RAD] >= 0:
-            rad_end(m.rad, ki[k, K_RAD], dt, kf[k, KF_Q])
+            rad_end(m.rad, ki[k, K_RAD], dt, kf[k, KF_Q] * ki[k, K_OPEN])
 
 
 @nb.njit(**INLINE)

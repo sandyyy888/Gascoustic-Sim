@@ -65,12 +65,12 @@ NVF = 32
 NRAD = 11
 
 # --- necks: lumped 0D connections between two nodes (tone holes, orifices, jets, reeds, compressors)
-(K_A, K_B, K_VALVE, K_RAD, K_SRC, K_KIND, K_CTRL, K_MACH) = range(8)  # K_MACH: row in turbo arrays
-NKI = 8
+(K_A, K_B, K_VALVE, K_RAD, K_SRC, K_KIND, K_CTRL, K_MACH, K_OPEN) = range(9)  # K_MACH: row in turbo arrays
+NKI = 9  # K_OPEN: +1 if node b is the open air the neck radiates into, -1 if node a is
 (NK_PLAIN, NK_JET, NK_COMPRESSOR, NK_TURBINE, NK_BLOWER, NK_SPEAKER) = range(6)
 (KF_AREA, KF_LEN, KF_CDF, KF_CDR, KF_MDOT, KF_DP, KF_AEFF, KF_ALPHA, KF_BETA, KF_RHO, KF_Q,
- KF_P1, KF_P2, KF_P3, KF_P4, KF_P5, KF_P6, KF_P7, KF_P8, KF_S1, KF_S2, KF_S3, KF_RV, KF_KAPPA, KF_DH, KF_NOISE, KF_DUCT, KF_NS) = range(28)
-NKF = 31  # KF_DH: work done on each kilogram that passes, J/kg; KF_DUCT: area of the pipes around it
+ KF_P1, KF_P2, KF_P3, KF_P4, KF_P5, KF_P6, KF_P7, KF_P8, KF_S1, KF_S2, KF_S3, KF_RV, KF_KAPPA, KF_DH, KF_NOISE, KF_DUCT, KF_PR, KF_NS) = range(29)
+NKF = 32  # KF_DH: work done on each kilogram that passes, J/kg; KF_DUCT: area of the pipes around it
 
 # --- turbomachines and blowers: a neck plus a place on a shaft
 (TI_KIND, TI_NECK, TI_ROT, TI_CTRL, TI_MAP) = range(5)
@@ -101,15 +101,16 @@ NCI = 12
  CF_KNOCKC, CF_MEND, CF_POSC, CF_VOSC, CF_RETARD, CF_KSTEP,  # end-gas burn, pressure ringing, knock control
  CF_SOI, CF_DOI, CF_PILOT, CF_PLEAD, CF_LAMBDA, CF_OCT, CF_FRAC, CF_PREMIX,  # injection
  CF_QHEAD, CF_QPIST, CF_QLIN, CF_SIDE, CF_SLAP, CF_MREC, CF_MSTART, CF_CREV, CF_FUELB, CF_CA10, CF_CA90, CF_CA10O, CF_CA90O,
- CF_UPIGN, CF_TSHARE) = range(106)
-NCF = 106  # CF_TSHARE: share of the inflow's energy that the ports turn into tumble
+ CF_UPIGN, CF_TSHARE, CF_BURNED, CF_QNOW) = range(108)
+NCF = 108  # CF_TSHARE: share of the inflow's energy that the ports turn into tumble; BURNED: share of this
+# cycle's fuel burned so far; QNOW: heat flow to the walls, W
 (B_NONE, B_WIEBE, B_FLAME, B_DIESEL) = range(4)
 
 # --- shafts, one row each; row 0 is the main engine shaft
 (X_ANGLE, X_OMEGA, X_MODE, X_INERTIA, X_TGAS, X_TFRIC, X_TLOAD, X_TNET, X_REVS, X_FA, X_FB,
  X_FC, X_FD, X_VDISP, X_STROKE, X_NREV, X_TAVG, X_CUT, X_LOADSPD, X_TEXT, X_ENGINE, X_ACC,
- X_SRPM, X_FUELCUT, X_LIMFUEL, X_TEXTAVG, X_TSHOW) = range(27)
-NX = 27  # X_ENGINE: has pistons; X_SRPM: slot in ctrl with the speed a dyno holds; X_ACC: accessory
+ X_SRPM, X_FUELCUT, X_LIMFUEL, X_TEXTAVG, X_TSHOW, X_POWER) = range(28)
+NX = 28  # X_ENGINE: has pistons; X_SRPM: slot in ctrl with the speed a dyno holds; X_ACC: accessory
 # torque at 6000 rpm; X_TSHOW: gas torque of the last step; X_LIMFUEL: the limiter cuts fuel instead of spark; X_TEXT: turbos, blowers, loads
 REV_WRAP = 4320.0  # shaft angles restart here: a multiple of 360, 720, 1080 and 1440 degrees
 (MODE_DYNO, MODE_FREE) = range(2)
@@ -129,7 +130,7 @@ NQF = 5
 
 # --- injectors that feed a node or a pipe end
 (JF_LAMBDA, JF_FILM, JF_TAU, JF_MASS, JF_RICH, JF_HV, JF_FLOWREF, JF_USED) = range(8)
-NJF = 8  # LAMBDA <= 0: follow the live control; MASS: fuel on the wall; HV: enthalpy of the vapour;
+NJF = 8  # LAMBDA: factor on the live control; MASS: fuel on the wall; HV: enthalpy of the vapour;
 # RICH, FLOWREF: richer by RICH below the air flow FLOWREF (carburettors); USED: fuel since last read
 (JI_CTRL,) = range(1)
 NJI = 1
@@ -159,7 +160,7 @@ NHF = 6
 
 # --- probes
 (P_PIPE, P_NODE, P_TAP) = range(3)  # tap: (P_TAP, row, array, column)
-(A_NODE, A_VALVE, A_NECK, A_CYL, A_ROT, A_TURBO, A_PORT, A_LOAD) = range(8)  # arrays a tap can read
+(A_NODE, A_VALVE, A_NECK, A_CYL, A_ROT, A_TURBO, A_PORT, A_LOAD, A_CLUTCH, A_CTRL) = range(10)  # arrays a tap can read
 PROBE_CH = 7  # p, T, rho, u, y1, y2, turbulence energy
 SRC_CH = 4  # volume flow out, exit velocity, exit density, exit temperature
 # structure-borne excitation: gas force, knock ringing, valve impacts, piston slap, wheel tones

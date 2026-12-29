@@ -540,6 +540,15 @@ def k_react(cells, dt, S, afr, y_o2, m_fuel):
     """
     for k in range(len(cells)):
         i = cells[k]
+        if i < 0:  # catalyst (stored as -1 - cell): lights off near 520 K, then burns what is left in a few ms
+            i = -1 - i
+            T, rf = S[TEM, i], S[SP2, i]
+            ro = (S[RHO, i] - S[SP1, i] - rf) * y_o2
+            if T > 450.0 and rf > 1e-7 and ro > 0.0:
+                dr = min(rf * (1.0 - exp(-dt / 3e-3 / (1.0 + exp((520.0 - T) / 20.0)))), 0.3 * ro / y_o2 / afr)
+                S[SP2, i] -= dr
+                S[SP1, i] += dr * (1.0 + afr)
+            continue
         T = S[TEM, i]
         if T < 750.0:
             continue
