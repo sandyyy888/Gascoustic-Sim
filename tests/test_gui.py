@@ -1,9 +1,11 @@
 """The local server and the simulation thread, driven the way the page does it."""
 import asyncio
 import json
+import os
 import shutil
 import struct
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -101,10 +103,11 @@ def test_stream_is_complete_and_fast():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
-def test_graph_engine():
-    """The part that draws the graphs, tested without a browser."""
-    js = Path(__file__).with_name("js") / "scopes.test.mjs"
-    r = subprocess.run(["node", "--test", str(js)], capture_output=True, text=True, timeout=120)
+@pytest.mark.parametrize("name", ["scopes", "window"])
+def test_window_modules(name):
+    """The graphs and the document behind the drawing board, tested without a browser."""
+    js = Path(__file__).with_name("js") / f"{name}.test.mjs"
+    r = subprocess.run(["node", "--test", str(js)], capture_output=True, text=True, timeout=120, env=os.environ | {"PYTHON": sys.executable})
     assert r.returncode == 0, r.stdout[-3000:]
 
 
