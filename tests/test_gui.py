@@ -148,7 +148,8 @@ def test_stream_is_complete_and_fast():
         assert len(h) / 2.0 > 120  # sets of fresh data per second
         t = np.array([x["t"] for x in h])
         n = np.array([x["n"] for x in h])
-        assert np.all(np.abs(np.diff(t) * h[0]["rate"] - n[1:]) < 3)  # no sample is missing (times are rounded to 0.1 ms)
+        assert np.all(np.abs(np.diff(t) * h[0]["rate"] - n[1:]) < 1.1e-4 * h[0]["rate"] + 1)  # no sample is missing (times are rounded to 0.1 ms)
+        assert abs((t[-1] - t[0]) * h[0]["rate"] - n[1:].sum()) < 1.1e-4 * h[0]["rate"] + 1  # and the error does not add up
         audio = sum(x["na"] for x in h)
         assert abs(audio / 48000 - n.sum() / h[0]["rate"]) < 0.002  # sound and graphs cover the same time
         angle = np.concatenate([np.frombuffer(b["data"], "<f4")[x["na"] + x["n"]:][:x["n"]] for b, x in zip(blocks, h)])
