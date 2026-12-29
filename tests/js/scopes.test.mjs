@@ -91,3 +91,10 @@ test('a held picture stands still while the figures go on', () => {
 test('the table holds what is seen', () => {
   const { e, got } = engine(STRIPS); feed(e, 80, () => 101325, (t) => 7 * t); e.set({ export: true }); const t = got.table; assert.deepEqual(t.units, ['kPa', 'm/s']); assert.ok(Math.abs(t.x.length - 480) <= 2, `${t.x.length} rows for 20 ms`); assert.ok(t.cols[0].every((v) => Math.abs(v - 101.325) < 1e-3)); assert.ok(Math.abs((t.cols[1].at(-1) - t.cols[1][0]) / (t.x.at(-1) - t.x[0]) - 0.007) < 1e-5);
 });
+
+test('the tuner finds the pitch, also of a tone whose fundamental is weak', () => {
+  for (const [f, tones] of [[440, [1, 0.4, 0.2]], [146.83, [0.1, 1, 0.8, 0.5]], [1174.7, [1, 0.1]]]) {
+    const { e, got } = engine(STRIPS), y = (t) => tones.reduce((s, a, k) => s + a * Math.sin(2 * Math.PI * f * (k + 1) * t + k), 0); feed(e, 120, y); assert.ok(Math.abs(1200 * Math.log2(got.pitch.f / f)) < 2, `${f} Hz read as ${got.pitch.f}`);
+  }
+  const { e, got } = engine(STRIPS); feed(e, 120, () => Math.random() - 0.5); assert.equal(got.pitch.f, null, 'noise has no pitch');
+});

@@ -42,9 +42,11 @@ export class Inspector {
     const id = [...this.bench.sel][0], [k, n] = id.split(':'), l = this.doc.model.links[n]; if (k === 'link' && l) { const del = el('button', { type: 'button', textContent: 'Remove connection' }); del.onclick = () => this.bench.remove(); box.append(el('header', {}, el('div', {}, el('h2', { textContent: this.doc.portKind(l[0]) === 'shaft' ? 'Shaft connection' : 'Signal wire' }), el('p', { textContent: `${l[0].replace('.', ', ')} to ${l[1].replace('.', ', ')}` }))), el('section', {}, del)); } else box.append(el('header', {}, el('div', {}, el('h2', { textContent: 'Note' }), el('p', { textContent: 'Double-click the note on the board to change its text.' }))));
   }
   general(box) {
-    const d = this.doc, m = d.model, N = Object.keys(m.parts).length, P = Object.keys(m.pipes).length; box.append(el('header', {}, el('div', {}, el('h2', { textContent: 'Model' }), el('p', { textContent: N ? `${N} parts and ${P} pipes. Select a part or a pipe to see its settings.` : 'Nothing here yet. Drag a part from the left onto the board, or start with File, New model.' })))); this.trouble = box.appendChild(el('div', { className: 'troubles' }));
+    const d = this.doc, m = d.model, N = Object.keys(m.parts).length, P = Object.keys(m.pipes).length; box.append(el('header', {}, el('div', {}, el('h2', { textContent: 'Model' }), el('p', { textContent: N ? `${N} parts and ${P} pipes${this.size()}. Select a part or a pipe to see its settings.` : 'Nothing here yet. Drag a part from the left onto the board, or start with File, New model.' })))); this.trouble = box.appendChild(el('div', { className: 'troubles' }));
     for (const g of [undefined, 'Fuel and gas', 'Surroundings']) box.append(el('section', {}, g ? el('h3', { textContent: g }) : null, GENERAL.filter((p) => p.group === g).map((p) => this.row(p, [null])))); box.append(this.variables());
   }
+
+  size() { const d = this.doc, C = Object.entries(d.model.parts).filter(([, p]) => p.type === 'cylinder' || p.type === 'opposed_cylinder'), cc = C.reduce((s, [i, p]) => s + (Math.PI / 4) * d.value(i, 'bore') ** 2 * (d.value(i, 'stroke') + (p.type === 'opposed_cylinder' ? d.value(i, 'stroke_b') : 0)), 0) * 1e6; return C.length ? `, ${C.length} cylinder${C.length > 1 ? 's' : ''} with ${Math.round(cc).toLocaleString('en-US')} cc` : ''; }
 
   // --- reading and writing one setting ---------------------------------------------------------------------------
   read(id, key) { let o = id == null ? this.doc.model : this.doc.item(id); for (const k of key.split('.')) o = o?.[k]; return o; }

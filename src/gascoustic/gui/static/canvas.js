@@ -227,7 +227,7 @@ export class Bench {
     if (!a) { const h = this.hit(x, y); if (this.tool === 'probe') this.spotProbe(h, x, y); else if (h?.id !== this.hover?.id || h?.port !== this.hover?.port || h?.t !== this.hover?.t || h?.type !== this.hover?.type) { this.hover = h; this.redraw('top'); } this.cursor(h); this.on.tip(h, e); return; }
     if (a.type === 'pan') { this.pan(e.clientX - a.x, e.clientY - a.y); a.x = e.clientX; a.y = e.clientY; return; }
     if (a.type === 'pinch') { const P = [...this.pointers.values()]; if (P.length < 2) return; const d = Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]), c = [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2], r = this.top.getBoundingClientRect(); this.pan(c[0] - a.m[0], c[1] - a.m[1]); this.zoom(d / Math.max(a.d, 1), c[0] - r.left, c[1] - r.top); a.d = d; a.m = c; return; }
-    if (a.type === 'press') { if (Math.hypot(x - a.x, y - a.y) * k < 4) return; if (a.h.type === 'pipe') this.startBend(a, x, y); else if (a.h.type === 'link') { this.act = null; return; } else this.startMove(a.h.id, a.x, a.y); if (this.act?.type !== 'press') this.moveNow(e); return; }
+    if (a.type === 'press') { if (Math.hypot(x - a.x, y - a.y) * k < 4) return; if (a.h.type === 'pipe') this.startBend(a, x, y); else if (a.h.type === 'link') { this.act = null; return; } else this.startMove(a.h.id, a.x, a.y); if (this.act && this.act.type !== 'press') this.moveNow(e); return; }
     if (a.type === 'move') this.moveTo(x, y, e); else if (a.type === 'connect') this.connectTo(x, y, e); else if (a.type === 'marquee') { a.box = [Math.min(a.x, x), Math.min(a.y, y), Math.max(a.x, x), Math.max(a.y, y)]; const S = this.inside(a.box); this.sel = new Set([...a.keep, ...S]); }
     else if (a.type === 'bend') { const q = this.doc.model.pipes[a.id], P = [round(x, e.ctrlKey ? 1 : GRID), round(y, e.ctrlKey ? 1 : GRID)]; q.via[a.i] = P; this.doc.touch(); } else if (a.type === 'corner') this.resizeTo(a, x, y);
     else if (a.type === 'probe') { const h = this.hit2(x, y); this.spotProbe(h, x, y); if (this.hover?.spot) { const s = this.hover.spot, p = this.probes.find((q) => q.id === a.id); Object.assign(p, { pipe: s.pipe || null, part: s.part || null, node: null, share: s.share, x: s.length || 0 }); a.spot = s; } }
@@ -248,7 +248,7 @@ export class Bench {
 
   // --- moving and docking ------------------------------------------------------------------------------------------------
   startMove(id, x, y, insert) {
-    const d = this.doc, m = d.model, ids = new Set([...this.sel].filter((i) => m.parts[i] || i.startsWith('note:'))); if (id && (m.parts[id] || id.startsWith('note:'))) ids.add(id); if (!insert) d.begin();
+    const d = this.doc, m = d.model, ids = new Set([...this.sel].filter((i) => m.parts[i] || i.startsWith('note:'))); if (id && (m.parts[id] || id.startsWith('note:'))) ids.add(id); for (const i of [...ids]) if (m.parts[i]?.locked) ids.delete(i); if (!ids.size) { this.act = null; this.on.hint('This part is locked. Right-click it to unlock.'); return; } if (!insert) d.begin();
     const parts = new Set([...ids].filter((i) => m.parts[i])); for (const i of [...parts]) for (const c of d.ridingOn(i)) parts.add(c);
     for (const i of [...parts]) { const s = d.hostOf(i); if (s && !parts.has(s.host.part) && !(s.host.pipe && this.sel.has(s.host.pipe))) { m.links[s.link] = null; } } m.links = m.links.filter(Boolean); d.touch();
     const from = new Map([...parts].map((i) => [i, [...m.parts[i].at]])), notes = [...ids].filter((i) => i.startsWith('note:')).map((i) => { const c = m.comments[+i.slice(5)]; return [c, [...c.at]]; }), loose = [], float = new Set(parts);
@@ -407,6 +407,7 @@ export class Bench {
       for (const [i, b] of B) { const p = m.parts[i].at; if (how === 'left') p[0] += all[0] - b[0]; if (how === 'right') p[0] += all[2] - b[2]; if (how === 'middleX') p[0] += (all[0] + all[2] - b[0] - b[2]) / 2; if (how === 'top') p[1] += all[1] - b[1]; if (how === 'bottom') p[1] += all[3] - b[3]; if (how === 'middleY') p[1] += (all[1] + all[3] - b[1] - b[3]) / 2; }
     });
   }
+  lock() { const P = this.parts(), on = !P.every((i) => this.doc.model.parts[i].locked); this.doc.edit(on ? 'Lock' : 'Unlock', (m) => { for (const i of P) if (on) m.parts[i].locked = true; else delete m.parts[i].locked; }, { drawing: true }); }
   detach() { const P = this.parts(); this.doc.edit('Disconnect', (m) => { for (const id of P) { for (const k of this.doc.pipesAt(id)) for (const e of ['from', 'to']) if (nameIn(m.pipes[k][e]) === id) { const w = this.doc.where(m.pipes[k][e], this.doc.rough(m.pipes[k][e === 'from' ? 'to' : 'from'])); m.pipes[k][e] = [Math.round(w.x + w.dx * 20), Math.round(w.y + w.dy * 20)]; } m.links = m.links.filter((l) => !l.some((r) => nameIn(r) === id)); } for (const [k, q] of Object.entries(m.pipes)) if (Array.isArray(q.from) && Array.isArray(q.to)) delete m.pipes[k]; }); }
   walk(back) { const all = [...Object.keys(this.doc.model.parts), ...Object.keys(this.doc.model.pipes)]; if (!all.length) return; const i = all.indexOf([...this.sel][0]); const n = all[(i + (back ? -1 : 1) + all.length) % all.length]; this.select([n]); this.show(n); }
   key(e) {

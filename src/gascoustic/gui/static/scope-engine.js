@@ -209,6 +209,15 @@ class Fft { // of n real samples, by a complex transform of half the length
   }
 }
 
+// The pitch of a steady tone: the shift at which the signal looks like itself again (normalised, after McLeod).
+function pitchOf(ring, end, rate) {
+  const n = 1536, step = Math.max(1, Math.round(rate / 24000)), R = rate / step, top = Math.min(n - 256, Math.ceil(R / 45)), { a, mask } = ring, x = new Float32Array(n + top); let mean = 0, peak = 0;
+  for (let i = 0; i < x.length; i++) { x[i] = a[(end - (x.length - i) * step) & mask]; mean += x[i]; } mean /= x.length; for (let i = 0; i < x.length; i++) { x[i] -= mean; peak = Math.max(peak, Math.abs(x[i])); } if (peak < 2e-4) return null;
+  const s = new Float32Array(top + 1), low = Math.floor(R / 3000); let e0 = 0; for (let i = 0; i < n; i++) e0 += x[i] * x[i];
+  let e1 = e0, sank = false, best = 0; for (let k = 1; k <= top; k++) { e1 += x[n + k - 1] ** 2 - x[k - 1] ** 2; let c = 0; for (let i = 0; i < n; i++) c += x[i] * x[i + k]; s[k] = (2 * c) / (e0 + e1); if (s[k] < 0.3) sank = true; if (sank && k >= low && s[k] > best) best = s[k]; }
+  if (best < 0.8) return null; sank = false; for (let k = 1; k < top; k++) { if (s[k] < 0.3) sank = true; if (sank && k >= low && s[k] > 0.92 * best && s[k] >= s[k - 1] && s[k] >= s[k + 1]) { const d = s[k - 1] - 2 * s[k] + s[k + 1]; return R / (k + (d ? (0.5 * (s[k - 1] - s[k + 1])) / d : 0)); } } return null;
+}
+
 export class ScopeEngine {
   constructor(traces, spectrum, post, how) {
     Object.assign(this, { traces, spectrum, post, strips: [], rings: [], order: [], turns: [], arrive: [], ang: new Ring(N, false), raw: new Ring(N, false) });
@@ -272,6 +281,7 @@ export class ScopeEngine {
       }
       const end = Math.max(2, Math.min(Math.floor(this.pos), this.count - 1));
       this.drawTraces(end); this.drawSpectrum(end, still ? 0 : dt); this.report();
+      if (!this.crank && !this.field && !still && now - (this.tuned || 0) > 120 && this.count > 8192) { this.tuned = now; this.post({ type: 'pitch', f: pitchOf(this.raw, end, this.rate) }); }
     } else if (this.news && !this.paused) { this.frames++; this.report(); }
     this.news = false;
     this.busy += performance.now() - t0;

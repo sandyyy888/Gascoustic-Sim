@@ -4,7 +4,7 @@ import { evaluate, parse, valueOf, variableValues } from './units.js';
 
 export const blank = () => ({ name: 'Untitled', description: '', fuel: 'gasoline', variables: {}, parts: {}, pipes: {}, links: [], probes: [], comments: [] });
 const SHORT = { cylinder: 'cyl', opposed_cylinder: 'cyl', spark_plug: 'plug', injector: 'inj', crankshaft: 'crank', camshaft: 'cam', junction: 'joint', collector: 'collector', volume: 'volume', catalyst: 'cat', filter_dpf: 'dpf', absorber: 'muffler', chamber_muffler: 'muffler', box_muffler: 'muffler', compressor: 'comp', turbine: 'turb', open_air: 'air', microphone: 'mic', carburettor: 'carb', relief_valve: 'relief', reed_valve: 'reed', rotary_valve: 'disc', piston_port: 'port', air_filter: 'filter', quarter_wave: 'branch', mouth_hole: 'mouth', reed_mouth: 'reed', tone_hole: 'hole', generator: 'signal' };
-const DRAWING = new Set(['at', 'turn', 'flip', 'size', 'label', 'via']); // settings without a meaning for the physics
+const DRAWING = new Set(['at', 'turn', 'flip', 'size', 'label', 'via', 'locked']); // settings without a meaning for the physics
 const PLACE = /^([^.@:\s]+)@(.+)$/, PORT = /^([^.@:\s]+)(?:\.([^.@:\s]+))?(?::([-\d.eE]+))?$/;
 
 export function parseRef(r) {
@@ -173,6 +173,11 @@ export class Doc {
     for (const id of gone) delete m.parts[id];
     m.links = m.links.filter((l) => !l.some((r) => gone.has(nameIn(r)))); m.probes = m.probes.filter((p) => !gone.has(p.pipe) && !gone.has(p.part)); return gone;
   }
+  others(id) { // kinds of parts that could take this place without losing a connection
+    const p = this.model.parts[id], used = new Set([...this.pipesAt(id).flatMap((k) => [this.model.pipes[k].from, this.model.pipes[k].to]), ...this.linksAt(id).flatMap((i) => this.model.links[i])].map(parseRef).filter((r) => r.part === id && r.port).map((r) => r.port)), t = this.type(id); if (!used.size && t.ports.length) for (const q of t.ports) if (q.kind === 'gas') used.add(q.id);
+    return Object.values(this.lib.types).filter((o) => o.id !== p.type && used.size && [...used].every((u) => { const a = t.ports.find((q) => q.id === u), b = o.ports.find((q) => q.id === u); return a && b && a.kind === b.kind && a.io === b.io && !!a.strip === !!b.strip; }) && (o.category === t.category || used.size > 1));
+  }
+  replace(id, type) { const p = this.model.parts[id], keep = new Set(this.lib.types[type].params.map((q) => q.id)); for (const k of Object.keys(p)) if (!DRAWING.has(k) && k !== 'type' && (!keep.has(k) || this.param(id, k)?.dim !== this.lib.types[type].params.find((q) => q.id === k)?.dim)) delete p[k]; p.type = type; if (!this.lib.types[type].resizable) delete p.size; }
   rename(a, b) {
     const m = this.model, re = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k === a ? b : k, v]));
     if (m.parts[a]) m.parts = re(m.parts); if (m.pipes[a]) m.pipes = re(m.pipes);

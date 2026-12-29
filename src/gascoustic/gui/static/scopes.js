@@ -95,7 +95,7 @@ export class Scopes {
     else if (m.type === 'axes') { this.axes = m.rows; this.drawGrid(); }
     else if (m.type === 'xaxis') { this.x = m; this.drawX(); }
     else if (m.type === 'saxis') { this.s = m; this.drawSpecGrid(); }
-    else if (m.type === 'rate') this.on.rate?.(m); else if (m.type === 'table') this.on.table?.(m, this.items);
+    else if (m.type === 'rate') this.on.rate?.(m); else if (m.type === 'table') this.on.table?.(m, this.items); else if (m.type === 'pitch') this.on.pitch?.(m.f);
   }
 
   values({ a, v, t }) { // arrives with every picture

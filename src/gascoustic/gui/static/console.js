@@ -56,16 +56,21 @@ export class Controls { // the sliders and switches of the right dock
 }
 
 // The figures sit in one line above the graphs and are written with every picture.
+const NOTES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 export class Figures {
   constructor(root) {
     const F = [['Speed', 'rpm', 'Engine speed'], ['Torque', 'Nm', 'Torque at the crankshaft, averaged over a cycle'], ['Power', 'kW', 'Power at the crankshaft'], ['Filling', '%', 'Volumetric efficiency: air trapped, compared with a cylinder full of outside air'], ['Peak pressure', 'bar', 'Highest pressure in a cylinder during the last cycle'], ['BMEP', 'bar', 'Brake mean effective pressure: torque per displacement, for comparing engines of any size'], ['Ignition', '°', 'Ignition before top dead centre'], ['Fuel', 'g/kWh', 'Fuel burned per kilowatt-hour of work']];
-    this.n = F.map(([label, unit, help]) => { const n = el('b'), d = el('div', {}, el('span', {}, n, el('small', { textContent: unit })), el('i', { textContent: label })); tip(d, help); root.append(d); return n; }); this.warn = el('div', { className: 'alarm', hidden: true }); root.append(this.warn); this.root = root; this.root.hidden = true;
+    this.n = F.map(([label, unit, help]) => { const n = el('b'), d = el('div', {}, el('span', {}, n, el('small', { textContent: unit })), el('i', { textContent: label })); tip(d, help); root.append(d); return n; }); this.warn = el('div', { className: 'alarm', hidden: true }); this.tone = ['', ''].map(() => el('b')); this.tuner = el('div', { hidden: true, className: 'tuner' }, el('span', {}, this.tone[0], this.tone[1]), el('i', { textContent: 'Pitch' })); tip(this.tuner, 'Pitch of what you hear', 'The nearest note, and how far away it is: 100 cents are a semitone. A4 is 440 Hz.'); root.append(this.warn, this.tuner); this.root = root; this.us = recall('imperial', false); this.units();
   }
   show(v) {
-    const [rpm, torque, power, ve, pmax, bmep, spark, bsfc, misfires, knock] = v, n = this.n, f = (x) => (x == null ? '–' : num(x)); if (this.root.hidden) this.root.hidden = false;
-    say(n[0], num(Math.round(rpm))); say(n[1], f(torque)); say(n[2], power == null ? '–' : num(power / 1000)); say(n[3], ve == null ? '–' : num(ve * 100)); say(n[4], pmax == null ? '–' : num(pmax / 1e5)); say(n[5], bmep == null ? '–' : num(bmep / 1e5)); say(n[6], f(spark)); say(n[7], bsfc == null ? '–' : num(Math.round(bsfc)));
+    const [rpm, torque, power, ve, pmax, bmep, spark, bsfc, misfires, knock] = v, n = this.n, U = this.us, P = U ? 6894.757 : 1e5, f = (x) => (x == null ? '–' : num(x)); if (!this.shown) this.reveal(true);
+    say(n[0], num(Math.round(rpm))); say(n[1], torque == null ? '–' : num(torque * (U ? 0.737562 : 1))); say(n[2], power == null ? '–' : num(power / (U ? 745.69987 : 1000))); say(n[3], ve == null ? '–' : num(ve * 100)); say(n[4], pmax == null ? '–' : num(pmax / P)); say(n[5], bmep == null ? '–' : num(bmep / P)); say(n[6], f(spark)); say(n[7], bsfc == null ? '–' : U ? num(bsfc / 608.2774) : num(Math.round(bsfc)));
     const w = misfires ? `${misfires} cylinder${misfires > 1 ? 's' : ''} misfiring` : knock >= 1 ? 'Knocking' : ''; if (this.warn.hidden !== !w) this.warn.hidden = !w; say(this.warn, w);
   }
-  hide() { this.root.hidden = true; }
+  hide() { this.reveal(false); }
+  reveal(on) { this.shown = on; for (const n of this.n) n.closest('div').hidden = !on; if (!on) this.warn.hidden = true; if (on) this.tuner.hidden = true; }
+  units() { const L = this.us ? [null, 'lb-ft', 'hp', null, 'psi', 'psi', null, 'lb/hp h'] : [null, 'Nm', 'kW', null, 'bar', 'bar', null, 'g/kWh']; L.forEach((u, i) => { if (u) say(this.n[i].nextSibling, u); }); this.reveal(!!this.shown); }
+  imperial(v) { this.us = v; keep('imperial', v); this.units(); }
+  pitch(f) { if (this.shown) return; this.tuner.hidden = false; if (!f) { say(this.tone[0], '–'); say(this.tone[1], ''); return; } const m = 69 + 12 * Math.log2(f / 440), k = Math.round(m), c = Math.round((m - k) * 100); say(this.tone[0], `${NOTES[((k % 12) + 12) % 12]}${Math.floor(k / 12) - 1}`); say(this.tone[1], ` ${c > 0 ? '+' : c < 0 ? '−' : ''}${Math.abs(c)} cents, ${f.toFixed(1)} Hz`); }
 }
 export { $ };
