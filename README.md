@@ -214,7 +214,7 @@ dimensions, not the measured results. Without any adjustment:
 
 - a 1.6 litre Volkswagen with five valves per cylinder came out **13 to 16 % too strong** (worst point 32 %). The shape of its torque curve was right
   to 5 to 10 %. The model breathes too well; what it makes of the air was right within about 3 %.
-- a 2.4 litre Nissan was within 10 % at 2000 and 3000 rpm and then **failed**: 24 to 37 % too weak at 4000 rpm and about 60 to 70 % at 5000. The published
+- a 2.4 litre Nissan was within 10 % at 2000 and 3000 rpm and then **failed**: 24 to 33 % too weak at 4000 rpm and 58 to 67 % at 5000. The published
   valve sizes let too little air through in the model.
 
 So trust the direction and size of a *change* ("50 mm longer gives more torque at 3000 rpm") much more than an absolute figure. If you have
