@@ -2,7 +2,7 @@
 
 The passive resonance seen by the air jet is computed with the frequency-domain solver; the bore
 length and then each hole, from the foot upwards, is moved until the resonance hits its note.
-Writes src/gascoustic/presets/flute.yaml.
+Prints the numbers that are in src/gascoustic/presets/flute.yaml.
 """
 import math
 import sys
@@ -133,39 +133,9 @@ if __name__ == "__main__":
                 if b:
                     BREATH[n] = b[:2]
     x = sorted([(h, i) for i, h in enumerate(holes)])
-    y = ["name: Flute in D (six holes)",
-         "description: >",
-         "  A keyless transverse flute. The breath makes a thin air jet across the mouth hole; the sound in",
-         "  the bore bends the jet, and the jet drives the sound. Click the notes, change the blowing",
-         "  pressure (blow harder for the upper octave), or put helium in it. Hole positions were computed",
-         "  with tools/design_flute.py.",
-         "gas: air", "ambient: {temperature: 20 degC}", "nodes:", "  emb: junction"]
-    y += [f"  n{i + 1}: junction" for _, i in x]
-    y += ["pipes:", f"  - {{id: stub, from: closed, to: emb, length: {CORK * 1e3:.1f} mm, diameter: {BORE * 1e3:g} mm}}"]
-    prev, x0 = "emb", 0.0
+    print(f"\nbore length from the cork: {(length + CORK) * 1e3:.1f} mm; holes, measured from the cork:")
     for h, i in x:
-        y.append(f"  - {{id: bore{i + 1}, from: {prev}, to: n{i + 1}, length: {(h - x0) * 1e3:.2f} mm, diameter: {BORE * 1e3:g} mm}}")
-        prev, x0 = f"n{i + 1}", h
-    y.append(f"  - {{id: foot, from: {prev}, to: open, length: {(length - x0) * 1e3:.2f} mm, diameter: {BORE * 1e3:g} mm}}")
-    y += ["holes:", "  - id: mouth_hole", "    from: emb", "    to: open", f"    area: {EMB_AREA * 1e6:g} mm2", f"    length: {EMB_LEN * 1e3:g} mm",
-          "    jet: {control: blow, pressure: 500 Pa, window: 7.5 mm, height: 1.0 mm, offset: 0.1 mm, turbulence: 0.02, initial: 0.649}"]
-    for i, d in enumerate(HOLES):
-        y.append(f"  - {{id: hole{i + 1}, from: n{i + 1}, to: flanged, diameter: {d * 1e3:g} mm, length: {WALL * 1e3:g} mm, control: hole{i + 1}, initial: 0}}")
-    y.append("notes:   # hole1 is nearest the foot; 1 = open")
-    for k, (n, _) in enumerate(NOTES):
-        s = ", ".join(f"hole{i + 1}: {1 if i < k else 0}" for i in range(6))
-        b, l = BREATH.get(n, (0.8 * NOTES[k][1] / 500, 1.0))  # about 0.8 Pa per hertz (Fletcher 1974)
-        y.append(f"  \"{n}\": {{{s}, blow: {b:.3f}, lip: {l:.2f}}}")
-    for k, n in enumerate(UPPER):
-        # D5 is vented at the top hole, as on a real simple-system flute
-        s = ", ".join(f"hole{i + 1}: {1 if i < k or (k == 0 and i == 5) else 0}" for i in range(6))
-        b, l = BREATH.get(n, (0.8 * 2 * NOTES[k][1] / 500, 0.6))
-        y.append(f"  \"{n}\": {{{s}, blow: {b:.3f}, lip: {l:.2f}}}")
-    y += ["score: [[D4, 0.5], [E4, 0.5], [\"F#4\", 0.5], [G4, 0.5], [A4, 0.5], [B4, 0.5], [\"C#5\", 0.5], [D5, 0.9]]",
-          "probes:", "  - {id: mouth, pipe: stub, x: 10 mm, quantity: sound, label: Bore pressure at the mouth hole}",
-          "  - {id: middle, pipe: bore1, x: 50%, quantity: velocity, label: Air velocity in the bore}",
-          "microphones:", "  - {id: listener, distance: 1 m, angle: 60 deg, label: 1 m away}",
-          "simulation: {rate: 48 kHz}", ""]
-    out = Path(__file__).resolve().parents[1] / "src" / "gascoustic" / "presets" / "flute.yaml"
-    out.write_text("\n".join(y), encoding="utf-8")
-    print("wrote", out)
+        print(f"  hole {i + 1}: {(h + CORK) * 1e3:7.2f} mm, diameter {HOLES[i] * 1e3:g} mm")
+    print("Put them into src/gascoustic/presets/flute.yaml (links and tone_hole parts).")
+    if BREATH:
+        print("blow and lip per note:", BREATH)
