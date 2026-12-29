@@ -57,7 +57,9 @@
 @media (max-width: 900px) { .t-tool { grid-template-columns: 1fr; height: auto; overflow-y: auto; } .t-form { border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; } .t-out { overflow: visible; } }
 
 /* the list of tools in the window */
-#dlg-tools { width: min(1280px, 96vw); height: 92vh; max-height: none; padding: 0; }
+#dlg-tools { width: 100vw; max-width: none; height: 100vh; max-height: none; padding: 0; border: 0; border-radius: 0; }
+#dlg-tools::backdrop { background: none; }
+body:has(#dlg-tools[open]) > main { display: none; } /* nobody sees it, and drawing it would halve the picture rate of the live tools */
 #dlg-tools .t-shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
 #dlg-tools header { padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--bar); gap: 12px; }
 #dlg-tools header h2 { flex: 1; font-size: 18px; }

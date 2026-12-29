@@ -141,11 +141,48 @@ def start_tool(live, tool, **args):
     job.start()
 
 
+ENDINGS = (".csv", ".txt", ".tsv", ".dat", ".wav", ".stl", ".obj")
+MAX_FILE, MAX_FILES = 3_000_000, 12  # bytes each; a message to the server may be 4 MB long
+
+
 def _file(item, folder) -> Path:
-    """A file sent by the browser: {"name": ..., "text": ...} or {"name": ..., "b64": ...}."""
-    f = Path(folder) / (Path(str(item.get("name", "data.csv"))).name or "data.csv")
-    f.write_bytes(base64.b64decode(item["b64"]) if "b64" in item else str(item.get("text", "")).encode("utf-8"))
+    """Store a file sent by the browser: {"name": ..., "text": ...} or {"name": ..., "b64": ...}.
+
+    The name it was given is only ever shown, never used as a path: the file gets a name of our own in
+    the temporary folder, and just the ending is kept, if it is one of ENDINGS."""
+    if not isinstance(item, dict):
+        raise ConfigError("no file was sent")
+    name = str(item.get("name") or "")
+    end = next((e for e in ENDINGS if name.lower().endswith(e)), None)
+    if end is None:
+        raise ConfigError(f"'{_label(item)}' is not a file this tool can read (use {', '.join(ENDINGS)})")
+    text = item.get("b64") if "b64" in item else item.get("text", "")
+    if not isinstance(text, str) or len(text) > MAX_FILE * (4 / 3 if "b64" in item else 1) + 4:
+        raise ConfigError(f"'{_label(item)}' is too large (at most {MAX_FILE // 1_000_000} MB; the command line has no limit)")
+    try:
+        data = base64.b64decode(text, validate=True) if "b64" in item else text.encode("utf-8", "replace")
+    except ValueError:
+        raise ConfigError(f"'{_label(item)}' arrived damaged") from None
+    if len(data) > MAX_FILE:
+        raise ConfigError(f"'{_label(item)}' is too large (at most {MAX_FILE // 1_000_000} MB; the command line has no limit)")
+    folder = Path(folder)
+    f = folder / f"upload_{len(list(folder.iterdir()))}{end}"
+    f.write_bytes(data)
     return f
+
+
+def _files(items) -> list:
+    if not isinstance(items, (list, tuple)):
+        raise ConfigError("no files were sent")
+    if len(items) > MAX_FILES:
+        raise ConfigError(f"at most {MAX_FILES} files at a time")
+    return list(items)
+
+
+def _label(item) -> str:
+    """The name of a sent file for people to read, without its folder and its ending."""
+    name = "".join(c for c in str(item.get("name") or "file") if c.isprintable()).replace("\\", "/").rstrip("/").split("/")[-1]
+    return name.rsplit(".", 1)[0][:60] or "file"
 
 
 def _speeds(v, default):
@@ -213,13 +250,14 @@ def _read_data(job, files=(), rpm=None, columns=None):
 
     out = []
     with tempfile.TemporaryDirectory() as d:
-        for it in files:
-            f, q = _file(it, d), {"name": it.get("name")}
+        for it in _files(files):
+            q = {"name": str(it.get("name"))[:120] if isinstance(it, dict) else ""}
             try:
+                f = _file(it, d)
                 if f.suffix.lower() != ".wav":
                     head, data = read_table(f)
                     q |= {"columns": head, "rows": len(data), "sample": data[:6]}
-                m = read_measurement(f, rpm=it.get("rpm") or rpm or (3000 if f.suffix.lower() == ".wav" else None), columns=it.get("columns") or columns)
+                m = read_measurement(f, _label(it), rpm=it.get("rpm") or rpm or (3000 if f.suffix.lower() == ".wav" else None), columns=it.get("columns") or columns)
                 q |= {"kind": m.kind, "x": m.x if len(m.x) < 400 else m.x[:: len(m.x) // 400], "found": [_shown(m, k) for k in m.y], "needs_speed": m.kind in ("cycle", "time", "sound") and not (it.get("rpm") or rpm or m.point.get("rpm"))}
             except ConfigError as e:
                 q["problem"] = str(e)
@@ -246,7 +284,8 @@ def _import_pipe(job, file=None, unit="mm"):
     from ..studio.geometry import pipe_from_file
 
     with tempfile.TemporaryDirectory() as d:
-        s = pipe_from_file(_file(file or {}, d), unit)
+        s = pipe_from_file(_file(file, d), unit)
+        s.name = _label(file)
     return {"name": s.name, "length": s.length, "volume": s.volume, "bend": s.bend, "s": s.s, "diameter": s.diameter, "centre": s.centre, "yaml": s.yaml(), "note": s.note, "profile": s.profile()}
 
 
@@ -327,8 +366,8 @@ def _calibrate(job, files=(), fit=(), at=None, uncertainty=2.0, rate=22000.0):
 
     raw, base, data = job.raw, job.point(at), []
     with tempfile.TemporaryDirectory() as d:
-        for it in files:
-            m = read_measurement(_file(it, d), rpm=it.get("rpm") or None, place=it.get("place", ""), columns=it.get("columns"))
+        for it in _files(files):
+            m = read_measurement(_file(it, d), _label(it), rpm=it.get("rpm") or None, place=it.get("place", ""), columns=it.get("columns"))
             m.point = {**base, **m.point}
             if m.kind != "sound":
                 m.error = {k: float(uncertainty) / 100 * float(np.nanmax(np.abs(v))) for k, v in m.y.items()}
@@ -426,7 +465,9 @@ def _compare(job, other="", other_text="", speeds="", outputs=("torque", "bsfc",
     from ..studio.evaluate import evaluate, parallel
     from ..studio.settings import numbers
 
-    a, b = description(other_text or other)[0], job.raw
+    if not other_text and other not in preset_names():  # the window may name examples, not files on the disk
+        raise ConfigError(f"there is no built-in example '{str(other)[:60]}'")
+    a, b = description(other_text + "\n" if other_text else other)[0], job.raw
     v, point = _speeds(speeds, "2000:6000:1000"), job.point(at)
     n = [{q["path"]: str(q["value"]) for q in numbers(d)} for d in (a, b)]
     jobs = [(d, s) for s in v for d in (a, b)]

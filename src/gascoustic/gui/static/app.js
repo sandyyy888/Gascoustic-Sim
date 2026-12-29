@@ -317,7 +317,7 @@ function frame(now) {
   requestAnimationFrame(frame); screenRate.n++;
   const dt = Math.min((now - last) / 1000, 0.1); last = now;
   if (field?.active) { field.draw(); return; }
-  const c = stage.cap; if (!stage.project) return;
+  const c = stage.cap; if (!stage.project || !$('stage').clientWidth) return; // hidden behind a tool
   if (c && !state.frozen && !state.scrub && !$('dlg-edit').open) stage.phase = (stage.phase + dt / cycleTime()) % 1;
   // The machine view only shows colours and may be slow; the graphs have a thread of their own.
   if (!touched && !state.scrub && now - drawn < (state.frozen ? 500 : 60)) return;
