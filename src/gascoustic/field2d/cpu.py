@@ -630,7 +630,7 @@ def _face(n, c, Q, M, un, ut, ja, ia, jb, ib, dj, di, sc, X):
 def _spread(U, g, Q, M, ax, ay, iv, wu, wv, s, dx, rf, axi, law, a, b):
     """One explicit step of friction, conduction and mixing for the rows a..b. s = dt / dx^2."""
     nx = U.shape[2]
-    p0, r0, sc, two = g[G.P0], g[G.RHO0], ONE / g[G.SC], g[G.TWO] > ZERO
+    r0, sc, two = g[G.RHO0], ONE / g[G.SC], g[G.TWO] > ZERO
     X, B, A = np.zeros((4, nx + 1), F), np.zeros((4, nx), F), np.zeros((4, nx), F)
     if b > a:
         _face(nx, ay[a], Q, M, 1, 0, a, 1, a + 1, 1, 0, 1, sc, B)

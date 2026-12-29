@@ -93,7 +93,8 @@ class Cells:
 
     solid [ny, nx]; ax [ny, nx + 1] and ay [ny + 1, nx]: open part of the faces; vol [ny, nx]: gas share;
     cut: index of a cut cell or -1; table: one row per cut cell (columns below); wu, wv: friction area
-    over distance to the wall and volume, for the two velocity components.
+    over distance to the wall and volume, for the two velocity components; pairs, share: small cells and the
+    neighbours they share their gas with.
     """
 
     # open faces (x low, x high, y low, y high), 1 / volume, weights of the wall's flux on shaded faces,
@@ -276,10 +277,6 @@ class Cells:
         self.drag[cj, ci] = force * own / V
         np.add.at(self.drag, (nj, ni), force[s] * give / self.vol[nj, ni])
         self.share = np.stack([wn / (size[s] + wn), size[s] / vn * wn / (size[s] + wn)], 1).astype(np.float32)
-
-    def outline(self, phi=None):
-        """The walls as line pieces [n, 4] in cells (x0, y0, x1, y1), for drawing."""
-        return getattr(self, "pieces", np.zeros((0, 4)))
 
 
 def _polygons(phi, J, I):
