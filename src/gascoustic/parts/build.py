@@ -291,12 +291,15 @@ class Builder:
                 name = self.wall()
         else:
             members = [k for k in self.gas.up if k[0] in self.m.parts and self.group(k) == g]
-            if g[0] == "~" or (not self.ends.get(g) and len(members) <= 1):
+            if g[0] == "~" or (not self.ends.get(g) and len(members) <= 1 and not self.on_pipe(g)):
                 name = AIR  # a port nobody connected is open to the air
             else:
                 name = self.meeting_point(g, members)
         self.made[g] = name
         return name
+
+    def on_pipe(self, g):
+        return any(k[0] == "@" for k in self.gas.up if self.group(k) == g)
 
     def wall(self):
         name = f"wall{sum(1 for n in self.net.nodes if n.startswith('wall'))}"
@@ -314,7 +317,7 @@ class Builder:
             name = f"{g[1]}@{g[2] * 1e3:.0f}mm" if g[0] == "@" else f"{g[1]}.{g[2]}"
         if name in self.net.nodes:
             name += "'"
-        if not self.ends.get(g) and not any(k[0] == "@" for k in self.gas.up if self.group(k) == g):
+        if not self.ends.get(g) and not self.on_pipe(g):
             # devices bolted to each other: the little room between them
             d = max([self.bore(self.m.parts[k[0]]) for k in members] or [0.04])
             return self.net.node(name, "volume", V=max(V, circle(d) * 0.8 * d), T=self.temperature(g))
@@ -391,6 +394,7 @@ class Builder:
             if self.m.port(a).kind == "shaft" and not s.join(a.key, b.key):
                 self.m.error(f"'{a.id}' and '{b.id}' are already joined through other gears with a different ratio, so nothing could turn", a.id, a.port)
         self.rows: dict[tuple, int] = {}
+        self.base: dict[tuple, float] = {}
         drivers = [(p.id, q) for p in self.of("crankshaft") for q in ("pins",)] + [(p.id, "shaft") for p in self.of("rotor")]
         drivers += [(p.id, q.id) for p in self.of("cylinder", "opposed_cylinder") for q in p.type.ports if q.kind == "shaft"]
         self.main = None
@@ -398,6 +402,7 @@ class Builder:
             g = s.find(k)[0]
             if g not in self.rows and self.shaft_used(g):
                 self.rows[g] = len(self.rows)
+                self.base[g] = s.find(k)[1]  # the crankshaft's own speed counts, not that of some pulley
         self.engines = len(self.rows)
         if self.rows:
             self.main = next(iter(self.rows))
@@ -417,7 +422,7 @@ class Builder:
     def row(self, p: Part, port="shaft"):
         """(row of the shaft a port belongs to, its speed relative to that shaft)."""
         g, r = self.turn.find((p.id, port))
-        return self.rows.get(g, -1), r
+        return self.rows.get(g, -1), r / self.base.get(g, 1.0)
 
     def write_shafts(self):
         """Inertia, friction and speed of every shaft, once all cylinders and wheels are known."""
@@ -984,6 +989,16 @@ class Builder:
                 gate = self.sole_gate(q) if q is not None and q.kind == "port" else None
                 if gate:
                     self.where[gate.part.id]["mouth"] = (name, x)
+            if p["start"]:
+                rows = np.array(p["start"])
+                xs = np.unique(np.concatenate([[x0, x1], rows[:, 0][(rows[:, 0] > x0) & (rows[:, 0] < x1)]]))
+                kw["init"] = {"p": [(x - x0 + offset, float(np.interp(x, rows[:, 0], rows[:, 1]))) for x in xs], "T": [(x - x0 + offset, float(np.interp(x, rows[:, 0], rows[:, 2]))) for x in xs]}
+            if p["start_gas"]:
+                try:
+                    y1, y2 = mixture_state(net.fluid, p["start_gas"])
+                    kw["init"] = {**kw.get("init", {}), "Y1": y1, "Y2": y2}
+                except ValueError as e:
+                    self.m.error(str(e), id, "start_gas")
             net.pipe(name, a, b, length=length, profile=piece, bend_loss=bends * (x1 - x0) / total, **common, **kw)
             self.segments[id].append(Segment(name, x0, x1, offset))
 

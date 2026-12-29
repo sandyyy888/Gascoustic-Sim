@@ -4,17 +4,12 @@ description: >
   bottle volume and the pitch moves with one over its square root.
 gas: air
 ambient: {temperature: 20 degC}
-nodes:
-  bottle: {type: volume, volume: 500 cc}
-holes:
-  - id: neck
-    from: bottle
-    to: flanged
-    area: 3.1 cm2
-    length: 50 mm
-    end_correction: 0.85
-    jet: {control: blow, pressure: 400 Pa, window: 15 mm, height: 2 mm, offset: 0.2 mm, turbulence: 0.02}
+parts:
+  bottle: {type: volume, at: [300, 300], size: [120, 220], label: Bottle, volume: 500 cc, cooling: 0}
+  neck: {type: mouth_hole, at: [300, 165], label: Neck, area: 3.1 cm2, length: 50 mm, pressure: 400 Pa, window: 15 mm, height: 2 mm, offset: 0.2 mm, turbulence: 0.02}
+links:
+  - [neck.bore, bottle.port:0.0882]
 probes:
-  - {id: inside, node: bottle, quantity: sound, label: Pressure inside the bottle}
+  - {id: inside, part: bottle, quantity: sound, label: Pressure inside the bottle}
 microphones:
   - {id: listener, distance: 0.5 m, angle: 45 deg, label: 0.5 m away}

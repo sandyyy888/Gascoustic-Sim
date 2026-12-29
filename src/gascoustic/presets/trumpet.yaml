@@ -5,23 +5,16 @@ description: >
   tube, which is what makes brass sound brassy; a linear model cannot do that.
 gas: air
 ambient: {temperature: 27 degC}
-nodes:
-  mouth: {type: atmosphere, blow: {control: blow, pressure: 5 kPa, initial: 0.9}}
-  cup: {type: volume, volume: 1.3 cc}
+parts:
+  player: {type: lips, at: [100, 200], label: Lips, pressure: 5 kPa, blow: 0.9, frequency: 233 Hz, damping: 0.12, rest: 0.10 mm, lift_per_pascal: 1.6e-7, width: 12 mm, max_lift: 1.8 mm, tension: 1.0}
+  cup: {type: volume, at: [180, 200], size: [50, 50], label: Mouthpiece cup, volume: 1.3 cc, cooling: 0}
 pipes:
-  - id: tube
-    from: cup
-    to: open
-    profile: [[0 mm, 3.7 mm], [10 mm, 4.2 mm], [76 mm, 8.7 mm], [328 mm, 11.6 mm], [896 mm, 11.7 mm],
-              [1092 mm, 15 mm], [1256 mm, 20 mm], [1365 mm, 28 mm], [1431 mm, 40 mm], [1469 mm, 58 mm], [1491 mm, 82 mm], [1505 mm, 120 mm]]
-holes:
-  - id: lips
-    from: mouth
-    to: cup
-    area: 16 mm2
-    length: 1.5 mm
-    cd: 0.9
-    reed: {frequency: 233 Hz, damping: 0.12, rest: 0.10 mm, lift_per_pascal: 1.6e-7, width: 12 mm, max_lift: 1.8 mm, tension_control: tension, tension: 1.0}
+  tube:
+    from: cup.port:0.375
+    to: [1200, 200]
+    profile: [[0, 3.7], [10, 4.2], [76, 8.7], [328, 11.6], [896, 11.7], [1092, 15], [1256, 20], [1365, 28], [1431, 40], [1469, 58], [1491, 82], [1505, 120]]
+links:
+  - [player.bore, cup.port:0.875]
 notes:
   Bb3: {tension: 0.70, blow: 0.35}
   F4:  {tension: 1.10, blow: 0.90}
@@ -30,7 +23,7 @@ notes:
   F5:  {tension: 2.45, blow: 0.95}
 score: [[Bb3, 0.6], [F4, 0.4], [Bb4, 0.4], [D5, 0.4], [F5, 1.0]]
 probes:
-  - {id: cup, node: cup, quantity: sound, label: Mouthpiece cup pressure}
+  - {id: cup_p, part: cup, quantity: sound, label: Mouthpiece cup pressure}
   - {id: bell, pipe: tube, x: 1420 mm, quantity: sound, label: Pressure in the bell}
 microphones:
   - {id: listener, distance: 1 m, angle: 0 deg, label: 1 m in front of the bell}

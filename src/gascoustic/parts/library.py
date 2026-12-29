@@ -153,6 +153,8 @@ PIPE = PartType(
      num("heat", "Heat transfer factor", 1.0, 0, 100, group="Wall", **ADV),
      P("packing", "Absorbing material", "resistivity", 0.0, "Pa.s/m2", 0, 1e7, help="Flow resistance of wool filling the pipe", group="Wall", **ADV),
      pct("breakout", "Sound through the wall", 1.0, 0, 10, "Noise radiated by the pipe's own wall; 100 % is the estimate for steel, 0 switches it off", group="Wall", **ADV),
+     table("start", "Gas at the start", [("x", "Position", "length", "mm"), ("p", "Pressure", "pressure", "bar"), ("T", "Temperature", "temperature", "degC")], "Pressure and temperature along the pipe when the simulation begins, for example for a shock tube. Empty: the surroundings", group="Start", **ADV),
+     P("start_gas", "Which gas at the start", "text", None, help="Name of one of the gases of this model", group="Start", **ADV),
      mm("cell", "Cell size", None, 1e-5, 1, "Leave empty: chosen from the level of detail", group="Numerics", **ADV)],
     symbol="pipe", keywords="tube duct runner header primary collector cone megaphone bell hose",
     signals=NODE_SIGNALS + [q("velocity", "Velocity", "speed", "m/s"), q("mach", "Mach number", "number", ""), q("mass_flow", "Mass flow", "flow", "g/s"),

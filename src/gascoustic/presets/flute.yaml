@@ -6,36 +6,25 @@ description: >
   with tools/design_flute.py.
 gas: air
 ambient: {temperature: 20 degC}
-nodes:
-  emb: junction
-  n6: junction
-  n5: junction
-  n4: junction
-  n3: junction
-  n2: junction
-  n1: junction
+parts:
+  cork: {type: cap, at: [90, 200], flip: true}
+  mouth: {type: mouth_hole, at: [134, 170], label: Mouth hole, area: 60 mm2, length: 5 mm, pressure: 500 Pa, window: 7.5 mm, height: 1.0 mm, offset: 0.1 mm, turbulence: 0.02, blow: 0.649}
+  hole1: {type: tone_hole, at: [985, 180], label: Hole 1, diameter: 7 mm, length: 4.2 mm, open: 0}
+  hole2: {type: tone_hole, at: [890, 180], label: Hole 2, diameter: 8.5 mm, length: 4.2 mm, open: 0}
+  hole3: {type: tone_hole, at: [851, 180], label: Hole 3, diameter: 8 mm, length: 4.2 mm, open: 0}
+  hole4: {type: tone_hole, at: [732, 180], label: Hole 4, diameter: 7 mm, length: 4.2 mm, open: 0}
+  hole5: {type: tone_hole, at: [665, 180], label: Hole 5, diameter: 8.5 mm, length: 4.2 mm, open: 0}
+  hole6: {type: tone_hole, at: [587, 180], label: Hole 6, diameter: 8 mm, length: 4.2 mm, open: 0}
 pipes:
-  - {id: stub, from: closed, to: emb, length: 17.0 mm, diameter: 19 mm}
-  - {id: bore6, from: emb, to: n6, length: 226.62 mm, diameter: 19 mm}
-  - {id: bore5, from: n6, to: n5, length: 38.69 mm, diameter: 19 mm}
-  - {id: bore4, from: n5, to: n4, length: 33.89 mm, diameter: 19 mm}
-  - {id: bore3, from: n4, to: n3, length: 59.20 mm, diameter: 19 mm}
-  - {id: bore2, from: n3, to: n2, length: 19.84 mm, diameter: 19 mm}
-  - {id: bore1, from: n2, to: n1, length: 47.19 mm, diameter: 19 mm}
-  - {id: foot, from: n1, to: open, length: 99.37 mm, diameter: 19 mm}
-holes:
-  - id: mouth_hole
-    from: emb
-    to: open
-    area: 60 mm2
-    length: 5 mm
-    jet: {control: blow, pressure: 500 Pa, window: 7.5 mm, height: 1.0 mm, offset: 0.1 mm, turbulence: 0.02, initial: 0.649}
-  - {id: hole1, from: n1, to: flanged, diameter: 7 mm, length: 4.2 mm, control: hole1, initial: 0}
-  - {id: hole2, from: n2, to: flanged, diameter: 8.5 mm, length: 4.2 mm, control: hole2, initial: 0}
-  - {id: hole3, from: n3, to: flanged, diameter: 8 mm, length: 4.2 mm, control: hole3, initial: 0}
-  - {id: hole4, from: n4, to: flanged, diameter: 7 mm, length: 4.2 mm, control: hole4, initial: 0}
-  - {id: hole5, from: n5, to: flanged, diameter: 8.5 mm, length: 4.2 mm, control: hole5, initial: 0}
-  - {id: hole6, from: n6, to: flanged, diameter: 8 mm, length: 4.2 mm, control: hole6, initial: 0}
+  bore: {from: cork.port, to: [1184, 200], length: 541.8 mm, diameter: 19 mm}
+links:
+  - [mouth.bore, bore@17 mm]
+  - [hole1.bore, bore@442.43 mm]
+  - [hole2.bore, bore@395.24 mm]
+  - [hole3.bore, bore@375.40 mm]
+  - [hole4.bore, bore@316.20 mm]
+  - [hole5.bore, bore@282.31 mm]
+  - [hole6.bore, bore@243.62 mm]
 notes:   # hole1 is nearest the foot; 1 = open
   "D4": {hole1: 0, hole2: 0, hole3: 0, hole4: 0, hole5: 0, hole6: 0, blow: 0.649, lip: 1.00}
   "E4": {hole1: 1, hole2: 0, hole3: 0, hole4: 0, hole5: 0, hole6: 0, blow: 0.728, lip: 1.00}
@@ -52,8 +41,8 @@ notes:   # hole1 is nearest the foot; 1 = open
   "B5": {hole1: 1, hole2: 1, hole3: 1, hole4: 1, hole5: 1, hole6: 0, blow: 4.284, lip: 0.50}
 score: [[D4, 0.5], [E4, 0.5], ["F#4", 0.5], [G4, 0.5], [A4, 0.5], [B4, 0.5], ["C#5", 0.5], [D5, 0.9]]
 probes:
-  - {id: mouth, pipe: stub, x: 10 mm, quantity: sound, label: Bore pressure at the mouth hole}
-  - {id: middle, pipe: bore1, x: 50%, quantity: velocity, label: Air velocity in the bore}
+  - {id: mouth_p, pipe: bore, x: 10 mm, quantity: sound, label: Bore pressure at the mouth hole}
+  - {id: middle, pipe: bore, x: 419 mm, quantity: velocity, label: Air velocity in the bore}
 microphones:
   - {id: listener, distance: 1 m, angle: 60 deg, label: 1 m away}
 simulation: {rate: 48 kHz}

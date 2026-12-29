@@ -347,10 +347,10 @@ def chambers(m, dt):
             soi = cf[c, CF_SOI]
             if a0 <= soi < a1:
                 cf[c, CF_INJDONE] = 0.0
-                cf[c, CF_INJ] = cf[c, CF_MAIR] / (afr * lam)
+                cf[c, CF_INJ] = max(cf[c, CF_MAIR] / (afr * lam) - nf[n, NF_M2], 0.0)  # unburned fuel still in there counts
             if soi <= a1 < soi + cf[c, CF_DOI]:
                 f = min(cf[c, CF_INJ] * da / cf[c, CF_DOI], max(cf[c, CF_INJ] - cf[c, CF_INJDONE], 0.0))
-            elif cf[c, CF_IVC] < a1 < cf[c, CF_IVC] + 40.0:
+            elif cf[c, CF_IVC] < a1 < cf[c, CF_IVC] + 40.0 and a1 > soi:
                 f = max(cf[c, CF_MAIR] / (afr * lam) - nf[n, NF_M2], 0.0) * min(da / 10.0, 1.0)
             cf[c, CF_INJDONE] += f
         elif mode == F_PREMIXED and ci[c, CI_CASE] >= 0:

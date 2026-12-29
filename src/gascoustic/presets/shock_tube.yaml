@@ -4,14 +4,11 @@ description: >
   contact surface follow, and the expansion fan run left; then they bounce back and forth.
 gas: air
 ambient: {temperature: 20 degC}
+parts:
+  left_end: {type: cap, at: [100, 200], flip: true, label: Closed end}
+  right_end: {type: cap, at: [900, 200], label: Closed end}
 pipes:
-  - id: tube
-    from: closed
-    to: closed
-    length: 2 m
-    diameter: 50 mm
-    cell: 5 mm
-    initial: {pressure: [[0 m, 10 bar], [0.999 m, 10 bar], [1.001 m, 1.013 bar], [2 m, 1.013 bar]], temperature: 293 K}
+  tube: {from: left_end.port, to: right_end.port, length: 2 m, diameter: 50 mm, cell: 5 mm, start: [[0, 10, 20], [999, 10, 20], [1001, 1.013, 20], [2000, 1.013, 20]]}
 probes:
   - {id: left, pipe: tube, x: 0.5 m, label: Pressure in the driver}
   - {id: right, pipe: tube, x: 1.6 m, label: Pressure ahead of the shock}

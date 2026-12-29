@@ -5,35 +5,24 @@ description: >
   then the note starts by itself, then the reed gets blown shut and it stops.
 gas: air
 ambient: {temperature: 25 degC}
-nodes:
-  mouth: {type: atmosphere, blow: {control: blow, pressure: 5 kPa, initial: 0.62}}
-  tip: junction
-  a: junction
-  b: junction
-  c: junction
+parts:
+  reed: {type: reed_mouth, at: [100, 200], label: Reed, pressure: 5 kPa, blow: 0.62, area: 12 mm2, frequency: 2400 Hz, damping: 0.25, rest: 0.75 mm, closing_pressure: 6000, width: 13 mm}
+  tone1: {type: tone_hole, at: [660, 180], label: Hole 1, diameter: 8 mm, length: 6 mm, open: 0}
+  tone2: {type: tone_hole, at: [740, 180], label: Hole 2, diameter: 8 mm, length: 6 mm, open: 0}
+  tone3: {type: tone_hole, at: [820, 180], label: Hole 3, diameter: 8 mm, length: 6 mm, open: 0}
 pipes:
-  - {id: upper, from: tip, to: a, length: 262 mm, diameter: 15 mm}
-  - {id: middle1, from: a, to: b, length: 38 mm, diameter: 15 mm}
-  - {id: middle2, from: b, to: c, length: 40 mm, diameter: 15 mm}
-  - {id: lower, from: c, to: open, length: 170 mm, diameter: [15 mm, 15 mm, 15 mm, 22 mm]}
-holes:
-  - id: reed
-    from: mouth
-    to: tip
-    area: 12 mm2
-    length: 2 mm
-    cd: 0.9
-    reed: {frequency: 2400 Hz, damping: 0.25, rest: 0.75 mm, lift_per_pascal: -1.25e-7, width: 13 mm, max_lift: 1.2 mm}
-  - {id: tone1, from: a, to: open, diameter: 8 mm, length: 6 mm, control: tone1, initial: 0}
-  - {id: tone2, from: b, to: open, diameter: 8 mm, length: 6 mm, control: tone2, initial: 0}
-  - {id: tone3, from: c, to: open, diameter: 8 mm, length: 6 mm, control: tone3, initial: 0}
+  bore: {from: reed.bore, to: [1160, 200], profile: [[0, 15], [453.3, 15], [510, 22]]}
+links:
+  - [tone1.bore, bore@262 mm]
+  - [tone2.bore, bore@300 mm]
+  - [tone3.bore, bore@340 mm]
 notes:
   Low:  {tone1: 0, tone2: 0, tone3: 0}
   Hole 3: {tone1: 0, tone2: 0, tone3: 1}
   Hole 2: {tone1: 0, tone2: 1, tone3: 1}
   Hole 1: {tone1: 1, tone2: 1, tone3: 1}
 probes:
-  - {id: mouthpiece, node: tip, quantity: sound, label: Mouthpiece pressure}
-  - {id: bell, pipe: lower, x: 95%, quantity: velocity, label: Air velocity at the bell}
+  - {id: mouthpiece, pipe: bore, x: 2 mm, quantity: sound, label: Mouthpiece pressure}
+  - {id: bell, pipe: bore, x: 500 mm, quantity: velocity, label: Air velocity at the bell}
 microphones:
   - {id: listener, distance: 1 m, angle: 30 deg, label: 1 m from the bell}

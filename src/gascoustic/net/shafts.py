@@ -54,6 +54,8 @@ def clutches(m, dt):
 def shafts(m, dt):
     """Speed of every shaft: held by a dynamometer, or free with inertia, friction and load."""
     x, u = m.crank, m.ctrl_f
+    for r in range(x.shape[0]):  # what turbos and blowers take or give, without the loads that use the engine's work
+        x[r, X_TEXTAVG] += (x[r, X_TEXT] - x[r, X_TEXTAVG]) * min(dt / 0.02, 1.0)
     if m.loads_i.shape[0] > 0:
         loads(m, dt)
     if m.links_i.shape[0] > 0:
@@ -62,7 +64,6 @@ def shafts(m, dt):
         om = x[r, X_OMEGA]
         rpm = om * 30.0 / pi
         ext, gas = x[r, X_TEXT], x[r, X_TGAS]
-        x[r, X_TEXTAVG] += (ext - x[r, X_TEXTAVG]) * min(dt / 0.02, 1.0)
         tf = 0.0
         if x[r, X_ENGINE] > 0.5:
             sp = abs(om) * x[r, X_STROKE] / pi
